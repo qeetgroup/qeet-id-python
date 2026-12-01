@@ -26,7 +26,7 @@ classifiers = [
 ]
 dependencies = [
   # HTTP, sync and async. httpx2 is the maintained fork of httpx (ADR-0002).
-  "httpx2>=2.12,<3",
+  "httpx2>=2.16.2,<3",
   # Sleeping and locking in the async client on asyncio and trio alike; httpx2 already needs it.
   "anyio>=4.10,<5",
   # ES256 verification of access tokens (ADR-0006).
@@ -45,7 +45,7 @@ dev = [
   "mypy>=2.4.1",
   "pytest>=9.2",
   "pytest-cov>=7.1",
-  "ruff>=0.17.3",
+  "ruff>=0.17.6",
 ]
 
 [tool.uv]
@@ -53,7 +53,7 @@ dev = [
 required-version = ">=0.13"
 
 [build-system]
-requires = ["uv_build>=0.13.7,<0.14"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 # ---------------------------------------------------------------------------
