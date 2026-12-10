@@ -458,8 +458,11 @@ for_planner = client.oauth.token_exchange_grant(
     client_id=app_id, client_secret=app_secret, subject_token=adas_token, actor_token=planner_token
 )
 for_writer = client.oauth.token_exchange_grant(
-    client_id=app_id, client_secret=app_secret,
-    subject_token=for_planner["access_token"], actor_token=writer_token, scope="files.read",
+    client_id=app_id,
+    client_secret=app_secret,
+    subject_token=for_planner["access_token"],
+    actor_token=writer_token,
+    scope="files.read",
 )
 
 # In the MCP server: who is acting, first to last, and why the token holds what it holds.
