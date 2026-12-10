@@ -6,6 +6,15 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **Test organizations:** `client.organizations.test_organizations.list(organization_id)` and
+  `.get(organization_id, test_organization_id)`, and `Organization["parent_organization_id"]`, set only on a test
+  organization. Creating, joining, resetting and deleting one refuse API keys, so they aren't wrapped.
+- **`test_organization`** in `AccessTokenClaims` and `Introspection`: `True` on a token issued in a test
+  organization, absent elsewhere.
+- The contract snapshot (`tests/contract/openapi.json`) follows the server's API documents with test organizations.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

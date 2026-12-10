@@ -156,6 +156,14 @@ async def test_client_credentials_introspection_and_revocation_are_retried(api: 
     assert len(api.requests) == 6
 
 
+async def test_introspection_reports_a_test_organization(api: MockAPI, kind: Kind) -> None:
+    client = api.answer(
+        {"json": {"active": True, "sub": "u1", "test_organization": True}}, {"json": {"active": False}}
+    ).client(kind)
+    assert (await run(client.oauth.introspect("t", client_id="app", client_secret="s")))["test_organization"] is True
+    assert "test_organization" not in await run(client.oauth.introspect("t", client_id="app", client_secret="s"))
+
+
 async def test_token_exchange_defaults_the_token_types(api: MockAPI, kind: Kind) -> None:
     await run(api.client(kind).oauth.token_exchange_grant(client_id="app", subject_token="st"))
     assert api.last.form["subject_token_type"] == "urn:ietf:params:oauth:token-type:access_token"
