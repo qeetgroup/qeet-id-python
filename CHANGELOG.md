@@ -6,6 +6,17 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **`qeet_id.mcp`:** `protected_resource_metadata` (RFC 9728), `www_authenticate` (RFC 6750 §3, RFC 9728 §5.1) and
+  `challenge_for`, which turns a token guard's or verifier's refusal into the status and `WWW-Authenticate` header MCP
+  clients follow.
+- **`oauth.register_client`:** RFC 7591 registration of a public client, without the API key and never retried; its
+  refusals are `OAuthError`s `invalid_redirect_uri` and `invalid_client_metadata`.
+- **Self-registered applications:** `applications.approve`, `applications.get_self_registration_policy` and
+  `applications.set_self_registration_policy`; `Application` gains `registration`, `external_client_id`, `verified`,
+  `pending_approval`, `approved_at`, `approved_by` and `last_used_at`.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts
