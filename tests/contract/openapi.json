@@ -2,7 +2,17 @@
  "description": "The API contract the SDK is tested against: scripts/snapshot_contract.py over qeet-id-server's api/openapi/*.yaml and webhook event catalogue. Regenerate it; don't edit it.",
  "source": {
   "ref": "origin/develop",
-  "commit": "3398fda6"
+  "commit": "3398fda6",
+  "also": {
+   "ref": "feat/delegation-chains",
+   "commit": "8f31ff28",
+   "operations": [
+    "explainOidcDelegation",
+    "getOidcDelegationPolicy",
+    "introspectToken",
+    "setOidcDelegationPolicy"
+   ]
+  }
  },
  "webhook_events": [
   "user.created",
@@ -61,7 +71,7 @@
   {"document":"federation","method":"POST","path":"/ldap/{id}/authenticate","operation_id":"authenticateLdap","security":[],"query":[],"idempotency_key":false,"body":{"content_types":["application/json"],"fields":["password","username"]},"response":{"status":"200","fields":["access_token","enrollment_due_at","enrollment_required","expires_at","factors","idle_expires_at","methods","mfa_required","mfa_token","organization_id","refresh_token","session_expires_at","session_id","token_type","user_id"]}},
   {"document":"federation","method":"POST","path":"/ldap/{id}/session","operation_id":"createLdapSession","security":[],"query":[],"idempotency_key":false,"body":{"content_types":["application/json"],"fields":["password","username"]},"response":{"status":"200","fields":["enrollment_due_at","enrollment_required","factors","methods","mfa_required","mfa_token","user_id"]}},
   {"document":"operations","method":"GET","path":"/metrics","operation_id":"getMetrics","security":[],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":[]}},
-  {"document":"federation","method":"POST","path":"/oauth/introspect","operation_id":"introspectToken","security":["clientCredentials"],"query":[],"idempotency_key":false,"body":{"content_types":["application/x-www-form-urlencoded"],"fields":["client_id","client_secret","token","token_type_hint"]},"response":{"status":"200","fields":["active"]}},
+  {"document":"federation","method":"POST","path":"/oauth/introspect","operation_id":"introspectToken","security":["clientCredentials"],"query":[],"idempotency_key":false,"body":{"content_types":["application/x-www-form-urlencoded"],"fields":["client_id","client_secret","explain","token","token_type_hint"]},"response":{"status":"200","fields":["act","active","delegation","exchange_depth"]}},
   {"document":"federation","method":"POST","path":"/oauth/revoke","operation_id":"revokeToken","security":["clientCredentials"],"query":[],"idempotency_key":false,"body":{"content_types":["application/x-www-form-urlencoded"],"fields":["client_id","client_secret","token","token_type_hint"]},"response":{"status":"200","fields":[]}},
   {"document":"operations","method":"GET","path":"/readyz","operation_id":"checkReadiness","security":[],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["status"]}},
   {"document":"federation","method":"POST","path":"/saml/acs/{id}","operation_id":"consumeSamlAssertion","security":[],"query":[],"idempotency_key":false,"body":{"content_types":["application/x-www-form-urlencoded"],"fields":["RelayState","SAMLResponse"]},"response":{"status":null,"fields":[]}},
@@ -412,6 +422,9 @@
   {"document":"federation","method":"GET","path":"/v1/organizations/{organizationID}/oidc/clients/{id}/auth-failures","operation_id":"listOidcClientSecretFailures","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["items","locked_until"]}},
   {"document":"federation","method":"POST","path":"/v1/organizations/{organizationID}/oidc/clients/{id}/review","operation_id":"acknowledgeShadowAiClient","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"204","fields":[]}},
   {"document":"federation","method":"POST","path":"/v1/organizations/{organizationID}/oidc/clients/{id}/rotate-secret","operation_id":"rotateOidcClientSecret","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["client_secret","warning"]}},
+  {"document":"federation","method":"GET","path":"/v1/organizations/{organizationID}/oidc/delegation-policy","operation_id":"getOidcDelegationPolicy","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["max_depth","may_act","scopes","updated_at"]}},
+  {"document":"federation","method":"PUT","path":"/v1/organizations/{organizationID}/oidc/delegation-policy","operation_id":"setOidcDelegationPolicy","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":["application/json"],"fields":["max_depth","may_act","scopes"]},"response":{"status":"200","fields":["max_depth","may_act","scopes","updated_at"]}},
+  {"document":"federation","method":"GET","path":"/v1/organizations/{organizationID}/oidc/delegations/{tokenID}","operation_id":"explainOidcDelegation","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["chain","complete","depth","hops","max_depth","scope","subject","summary","token_id","trace"]}},
   {"document":"federation","method":"GET","path":"/v1/organizations/{organizationID}/oidc/resources","operation_id":"listOidcResources","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"200","fields":["items","truncated"]}},
   {"document":"federation","method":"POST","path":"/v1/organizations/{organizationID}/oidc/resources","operation_id":"registerOidcResource","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":["application/json"],"fields":["identifier","name","server_client_id"]},"response":{"status":"201","fields":["created_at","id","identifier","name","organization_id","server_client_id"]}},
   {"document":"federation","method":"DELETE","path":"/v1/organizations/{organizationID}/oidc/resources/{id}","operation_id":"deleteOidcResource","security":["apiKeyAuth","bearerAuth"],"query":[],"idempotency_key":false,"body":{"content_types":[],"fields":[]},"response":{"status":"204","fields":[]}},

@@ -6,6 +6,21 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **Delegation chains (RFC 8693).** `AccessTokenActor` and `Introspection["act"]` carry `actor_type`, `agent_id` and
+  the nested `act`; `qeet_id.tokens.delegation_chain(act)` lists the actors from the first to act for the person to
+  the current one, and `is_delegated(claims)` says whether anyone acts. `Introspection` adds `exchange_depth`, and
+  `oauth.introspect(..., explain=True)` adds `delegation`, the chain explained hop by hop with each scope removed and
+  why, a `summary` and `trace` lines.
+- **`applications.delegation`:** `get_policy` and `set_policy` for the organization's ceilings (chain depth, the scopes
+  a delegated token may hold, and `may_act`), and `explain` for one delegated token by its jti.
+
+### Changed
+
+- The contract snapshot adds the four delegation operations from the server's delegation branch; the rest still follows
+  `origin/develop` 3398fda6.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts
