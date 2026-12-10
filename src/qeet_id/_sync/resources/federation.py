@@ -52,6 +52,14 @@ from qeet_id.types.federation import (
     SocialProviderUpsertParams,
     SSOGroupMapping,
     TokenPair,
+    WorkloadIdentityPreset,
+    WorkloadTokenCheck,
+    WorkloadTrustRule,
+    WorkloadTrustRuleCreateParams,
+    WorkloadTrustRuleUpdateParams,
+    WorkloadTrustSource,
+    WorkloadTrustSourceCreateParams,
+    WorkloadTrustSourceUpdateParams,
 )
 
 __all__ = [
@@ -64,6 +72,9 @@ __all__ = [
     "SAMLServiceProviders",
     "ServicePrincipals",
     "SocialProviders",
+    "WorkloadIdentity",
+    "WorkloadTrustRules",
+    "WorkloadTrustSources",
 ]
 
 
@@ -270,6 +281,185 @@ class ServicePrincipals(APIResource):
             json={} if overlap_hours is None else {"overlap_hours": overlap_hours},
             request_options=request_options,
         )
+
+
+class WorkloadTrustSources(APIResource):
+    """An organization's workload trust sources: the issuers whose workload tokens it accepts."""
+
+    def list(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> ListResult[WorkloadTrustSource]:
+        return self._list(
+            path("/v1/organizations/{}/workload-trust-sources", organization_id), request_options=request_options
+        )
+
+    def create(
+        self,
+        organization_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[WorkloadTrustSourceCreateParams],
+    ) -> WorkloadTrustSource:
+        """Trust an issuer; its keys are read now. Needs a plan with ``workload_identity``."""
+        return self._request(
+            "POST",
+            path("/v1/organizations/{}/workload-trust-sources", organization_id),
+            json=params,
+            request_options=request_options,
+        )
+
+    def get(
+        self, organization_id: str, trust_source_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> WorkloadTrustSource:
+        return self._request(
+            "GET",
+            path("/v1/organizations/{}/workload-trust-sources/{}", organization_id, trust_source_id),
+            request_options=request_options,
+        )
+
+    def update(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[WorkloadTrustSourceUpdateParams],
+    ) -> WorkloadTrustSource:
+        """Change the fields given; ``disabled=True`` stops every exchange under it at once."""
+        return self._request(
+            "PATCH",
+            path("/v1/organizations/{}/workload-trust-sources/{}", organization_id, trust_source_id),
+            json=params,
+            request_options=request_options,
+        )
+
+    def delete(
+        self, organization_id: str, trust_source_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> None:
+        """Remove the trust source and its rules."""
+        self._request(
+            "DELETE",
+            path("/v1/organizations/{}/workload-trust-sources/{}", organization_id, trust_source_id),
+            request_options=request_options,
+        )
+
+    def test(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        /,
+        *,
+        token: str,
+        request_options: RequestOptions | None = None,
+    ) -> WorkloadTokenCheck:
+        """Check a workload token as an exchange would, without issuing anything or using its ``jti``."""
+        return self._request(
+            "POST",
+            path("/v1/organizations/{}/workload-trust-sources/{}/test", organization_id, trust_source_id),
+            json={"token": token},
+            request_options=request_options,
+        )
+
+
+class WorkloadTrustRules(APIResource):
+    """A trust source's rules: which of its tokens become which service principal."""
+
+    def list(
+        self, organization_id: str, trust_source_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> ListResult[WorkloadTrustRule]:
+        return self._list(
+            path("/v1/organizations/{}/workload-trust-sources/{}/rules", organization_id, trust_source_id),
+            request_options=request_options,
+        )
+
+    def create(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[WorkloadTrustRuleCreateParams],
+    ) -> WorkloadTrustRule:
+        """Add a rule for a principal whose scopes the caller holds; one condition must pin the workload."""
+        return self._request(
+            "POST",
+            path("/v1/organizations/{}/workload-trust-sources/{}/rules", organization_id, trust_source_id),
+            json=params,
+            request_options=request_options,
+        )
+
+    def get(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        rule_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+    ) -> WorkloadTrustRule:
+        return self._request(
+            "GET",
+            path("/v1/organizations/{}/workload-trust-sources/{}/rules/{}", organization_id, trust_source_id, rule_id),
+            request_options=request_options,
+        )
+
+    def update(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        rule_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[WorkloadTrustRuleUpdateParams],
+    ) -> WorkloadTrustRule:
+        """Change the fields given; the result is checked as a new rule is."""
+        return self._request(
+            "PATCH",
+            path("/v1/organizations/{}/workload-trust-sources/{}/rules/{}", organization_id, trust_source_id, rule_id),
+            json=params,
+            request_options=request_options,
+        )
+
+    def delete(
+        self,
+        organization_id: str,
+        trust_source_id: str,
+        rule_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+    ) -> None:
+        self._request(
+            "DELETE",
+            path("/v1/organizations/{}/workload-trust-sources/{}/rules/{}", organization_id, trust_source_id, rule_id),
+            request_options=request_options,
+        )
+
+
+class WorkloadIdentity(APIResource):
+    """Workload identity federation: trust sources, their rules, and the platform presets."""
+
+    __slots__ = ("rules", "trust_sources")
+
+    def __init__(self, transport: Transport) -> None:
+        super().__init__(transport)
+        self.trust_sources = WorkloadTrustSources(transport)
+        """The issuers of workload tokens the organization trusts."""
+        self.rules = WorkloadTrustRules(transport)
+        """Their rules."""
+
+    def presets(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> list[WorkloadIdentityPreset]:
+        """What Qeet ID knows of each platform: GitHub Actions, GitLab CI/CD, Kubernetes, AWS, Google Cloud, Entra."""
+        result: ListResult[WorkloadIdentityPreset] = self._list(
+            path("/v1/organizations/{}/workload-identity-presets", organization_id), request_options=request_options
+        )
+        return list(result.data)
 
 
 class SAMLConnections(APIResource):

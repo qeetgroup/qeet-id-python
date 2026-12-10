@@ -255,6 +255,10 @@ ROWS: list[Row] = [
       form={"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": "st",
             "subject_token_type": "urn:ietf:params:oauth:token-type:access_token", "actor_token": "at",
             "actor_token_type": "urn:ietf:params:oauth:token-type:access_token", "scope": "files:read"}),
+    R("oauth.workload_token_grant", lambda c: c.oauth.workload_token_grant(audience="ts1", subject_token="eyJ",
+      scope="user.read"), "POST", "/v1/oauth/token",
+      form={"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange", "subject_token": "eyJ",
+            "subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "audience": "ts1", "scope": "user.read"}),
     R("oauth.device_code_grant", lambda c: c.oauth.device_code_grant(client_id="tv", device_code="dc"), "POST",
       "/v1/oauth/token",
       form={"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": "dc", "client_id": "tv"}),
@@ -278,6 +282,35 @@ ROWS: list[Row] = [
       "/v1/organizations/t1/service-principals/sp1/enable"),
     R("service_principals.rotate_secret", lambda c: c.service_principals.rotate_secret("t1", "sp1", overlap_hours=48),
       "POST", "/v1/organizations/t1/service-principals/sp1/rotate-secret", {"overlap_hours": 48}),
+    R("workload_identity.presets", lambda c: c.workload_identity.presets("t1"), "GET",
+      "/v1/organizations/t1/workload-identity-presets", answer={"items": []}),
+    R("workload_identity.trust_sources.list", lambda c: c.workload_identity.trust_sources.list("t1"), "GET",
+      "/v1/organizations/t1/workload-trust-sources"),
+    R("workload_identity.trust_sources.create", lambda c: c.workload_identity.trust_sources.create("t1", name="CI",
+      platform="github_actions", issuer="https://token.actions.githubusercontent.com", audience="https://id.qeet.in"),
+      "POST", "/v1/organizations/t1/workload-trust-sources",
+      {"name": "CI", "platform": "github_actions", "issuer": "https://token.actions.githubusercontent.com",
+       "audience": "https://id.qeet.in"}),
+    R("workload_identity.trust_sources.get", lambda c: c.workload_identity.trust_sources.get("t1", "ts1"), "GET",
+      "/v1/organizations/t1/workload-trust-sources/ts1"),
+    R("workload_identity.trust_sources.update", lambda c: c.workload_identity.trust_sources.update("t1", "ts1",
+      disabled=True), "PATCH", "/v1/organizations/t1/workload-trust-sources/ts1", {"disabled": True}),
+    R("workload_identity.trust_sources.delete", lambda c: c.workload_identity.trust_sources.delete("t1", "ts1"), "DELETE",
+      "/v1/organizations/t1/workload-trust-sources/ts1"),
+    R("workload_identity.trust_sources.test", lambda c: c.workload_identity.trust_sources.test("t1", "ts1", token="eyJ"),
+      "POST", "/v1/organizations/t1/workload-trust-sources/ts1/test", {"token": "eyJ"}),
+    R("workload_identity.rules.list", lambda c: c.workload_identity.rules.list("t1", "ts1"), "GET",
+      "/v1/organizations/t1/workload-trust-sources/ts1/rules"),
+    R("workload_identity.rules.create", lambda c: c.workload_identity.rules.create("t1", "ts1", service_principal_id="sp1",
+      conditions=[{"claim": "sub", "value": "repo:octo-org/app:ref:refs/heads/main"}]), "POST",
+      "/v1/organizations/t1/workload-trust-sources/ts1/rules",
+      {"service_principal_id": "sp1", "conditions": [{"claim": "sub", "value": "repo:octo-org/app:ref:refs/heads/main"}]}),
+    R("workload_identity.rules.get", lambda c: c.workload_identity.rules.get("t1", "ts1", "r1"), "GET",
+      "/v1/organizations/t1/workload-trust-sources/ts1/rules/r1"),
+    R("workload_identity.rules.update", lambda c: c.workload_identity.rules.update("t1", "ts1", "r1", disabled=True),
+      "PATCH", "/v1/organizations/t1/workload-trust-sources/ts1/rules/r1", {"disabled": True}),
+    R("workload_identity.rules.delete", lambda c: c.workload_identity.rules.delete("t1", "ts1", "r1"), "DELETE",
+      "/v1/organizations/t1/workload-trust-sources/ts1/rules/r1"),
     R("saml_connections.create", lambda c: c.saml_connections.create("t1", name="Okta"), "POST", "/v1/organizations/t1/saml",
       {"name": "Okta"}),
     R("saml_connections.import_metadata", lambda c: c.saml_connections.import_metadata("t1", name="Okta",
@@ -570,7 +603,9 @@ def check_against_contract(row: Row, request: Recorded, shape: type | None) -> N
     else:
         assert not authorization, f"{where}: unexpected Authorization"
         public_client = "clientCredentials" in op["security"] and "client_id" in request.form
-        assert not op["security"] or public_client, f"{where} needs a credential the SDK didn't send"
+        # A workload's own token is the credential of its exchange: the operation's security is optional ({}).
+        workload = op["operation_id"] == "requestToken" and request.form.get("subject_token_type", "").endswith(":jwt")
+        assert not op["security"] or public_client or workload, f"{where} needs a credential the SDK didn't send"
 
     unknown_query = {name for name, _ in request.query} - set(op["query"])
     assert not unknown_query, f"{where} documents no query parameter {sorted(unknown_query)}"

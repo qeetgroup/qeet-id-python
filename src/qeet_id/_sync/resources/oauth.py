@@ -28,6 +28,7 @@ GRANT_TOKEN_EXCHANGE = "urn:ietf:params:oauth:grant-type:token-exchange"  # noqa
 GRANT_DEVICE_CODE = "urn:ietf:params:oauth:grant-type:device_code"
 GRANT_CIBA = "urn:openid:params:grant-type:ciba"
 TOKEN_TYPE_ACCESS_TOKEN = "urn:ietf:params:oauth:token-type:access_token"  # noqa: S105 - a URN, not a secret
+TOKEN_TYPE_JWT = "urn:ietf:params:oauth:token-type:jwt"  # noqa: S105 - a URN, not a secret
 
 
 def _client(
@@ -214,6 +215,37 @@ class OAuth(APIResource):
             "resource": resource,
         }
         return self._grant(form, client_id, client_secret, request_options)
+
+    def workload_token_grant(
+        self,
+        *,
+        audience: str,
+        subject_token: str,
+        subject_token_type: str = TOKEN_TYPE_JWT,
+        scope: str | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> ClientCredentialsToken:
+        """Swap a workload's own token for a service principal's (workload identity federation).
+
+        ``audience`` is the id of the organization's workload trust source that accepts the token,
+        and ``subject_token`` the workload's token (a GitHub Actions or GitLab CI job's, a
+        Kubernetes service account's, an AWS, Google Cloud or Azure workload's). No client
+        authenticates. ``scope`` narrows the token to scopes the mapped principal holds. Never
+        retried: a trust source may take each token once, so get a fresh one for each call.
+        Refusals raise ``OAuthError``: ``invalid_target`` (unknown or disabled trust source),
+        ``invalid_request`` (the token isn't accepted; the reason is in the audit log),
+        ``invalid_scope`` or ``unauthorized_client`` (the principal is disabled).
+        """
+        if not audience or not subject_token:
+            raise ValueError("audience (the trust source id) and subject_token are required.")
+        form: dict[str, str | None] = {
+            "grant_type": GRANT_TOKEN_EXCHANGE,
+            "subject_token": subject_token,
+            "subject_token_type": subject_token_type,
+            "audience": audience,
+            "scope": scope,
+        }
+        return self._request("POST", "/v1/oauth/token", form=form, authenticate=False, request_options=request_options)
 
     def token_exchange_grant(
         self,

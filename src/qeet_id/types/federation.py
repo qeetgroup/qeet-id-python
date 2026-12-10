@@ -68,6 +68,19 @@ __all__ = [
     "SocialProviderUpsertParams",
     "TokenPair",
     "TokenResponse",
+    "WorkloadCondition",
+    "WorkloadIdentityPreset",
+    "WorkloadJWKSSource",
+    "WorkloadPlatform",
+    "WorkloadPresetClaim",
+    "WorkloadRuleCheck",
+    "WorkloadTokenCheck",
+    "WorkloadTrustRule",
+    "WorkloadTrustRuleCreateParams",
+    "WorkloadTrustRuleUpdateParams",
+    "WorkloadTrustSource",
+    "WorkloadTrustSourceCreateParams",
+    "WorkloadTrustSourceUpdateParams",
 ]
 
 # ---------------------------------------------------------------------------
@@ -387,6 +400,149 @@ class ServicePrincipalSecret(TypedDict):
     client_secret: str
     previous_secret_expires_at: str
     warning: str
+
+
+# ---------------------------------------------------------------------------
+# Workload identity federation
+
+WorkloadPlatform = Literal["github_actions", "gitlab", "kubernetes", "aws", "gcp", "azure", "custom"]
+"""The platform a trust source is set up for; its preset decides the issuer's form, the defaults and the pin."""
+
+WorkloadJWKSSource = Literal["discovery", "url", "inline"]
+"""Where a trust source's keys come from: its discovery document, a JWKS URL, or keys pasted in."""
+
+
+class WorkloadTrustSource(TypedDict):
+    """An issuer of workload tokens an organization accepts, for ``audience``, with keys from ``jwks_source``."""
+
+    id: str
+    organization_id: str
+    name: str
+    platform: WorkloadPlatform
+    issuer: str
+    audience: str
+    jwks_source: WorkloadJWKSSource
+    discovery_url: str | None
+    jwks_url: str | None
+    jwks: dict[str, Any] | None
+    max_token_lifetime_seconds: int
+    """The longest a workload token may last (``exp`` - ``iat``)."""
+    check_jti: bool
+    """Each workload token carrying a ``jti`` is exchanged once."""
+    disabled: bool
+    created_at: str
+    updated_at: str
+    last_used_at: str | None
+
+
+class WorkloadTrustSourceCreateParams(TypedDict, total=False):
+    name: Required[str]
+    platform: WorkloadPlatform
+    issuer: Required[str]
+    audience: Required[str]
+    jwks_source: WorkloadJWKSSource
+    discovery_url: str | None
+    jwks_url: str | None
+    jwks: dict[str, Any] | None
+    max_token_lifetime_seconds: int
+    check_jti: bool
+
+
+class WorkloadTrustSourceUpdateParams(TypedDict, total=False):
+    name: str
+    audience: str
+    jwks_source: WorkloadJWKSSource
+    discovery_url: str | None
+    jwks_url: str | None
+    jwks: dict[str, Any] | None
+    max_token_lifetime_seconds: int
+    check_jti: bool
+    disabled: bool
+
+
+class WorkloadCondition(TypedDict, total=False):
+    """One test of a claim: a name, or a JSON Pointer such as ``/kubernetes.io/namespace``.
+
+    A list claim holds when any element does.
+    """
+
+    claim: Required[str]
+    match: Literal["exact", "glob"]
+    value: Required[str]
+
+
+class WorkloadTrustRule(TypedDict):
+    """Maps a trust source's tokens whose claims meet every condition to a service principal."""
+
+    id: str
+    organization_id: str
+    trust_source_id: str
+    service_principal_id: str
+    name: str
+    conditions: list[WorkloadCondition]
+    copy_claims: list[str]
+    disabled: bool
+    created_at: str
+    updated_at: str
+    last_used_at: str | None
+
+
+class WorkloadTrustRuleCreateParams(TypedDict, total=False):
+    service_principal_id: Required[str]
+    name: str
+    conditions: Required[list[WorkloadCondition]]
+    copy_claims: list[str]
+
+
+class WorkloadTrustRuleUpdateParams(TypedDict, total=False):
+    service_principal_id: str
+    name: str
+    conditions: list[WorkloadCondition]
+    copy_claims: list[str]
+    disabled: bool
+
+
+class WorkloadRuleCheck(TypedDict):
+    rule_id: str
+    name: str
+    disabled: bool
+    matched: bool
+    failed_conditions: list[int]
+
+
+class WorkloadTokenCheck(TypedDict):
+    """What a trust source makes of a workload token, without issuing anything."""
+
+    accepted: bool
+    reason: NotRequired[str]
+    claims: NotRequired[dict[str, Any]]
+    rules: list[WorkloadRuleCheck]
+    rule_id: NotRequired[str]
+    service_principal_id: NotRequired[str]
+
+
+class WorkloadPresetClaim(TypedDict):
+    claim: str
+    description: str
+    example: str
+
+
+class WorkloadIdentityPreset(TypedDict):
+    """What Qeet ID knows of one platform's workload tokens."""
+
+    platform: WorkloadPlatform
+    name: str
+    issuer: NotRequired[str]
+    issuer_example: str
+    audience_hint: str
+    jwks_source: WorkloadJWKSSource
+    max_token_lifetime_seconds: int
+    check_jti: bool
+    subject_formats: list[str]
+    claims: list[WorkloadPresetClaim]
+    pin: str
+    example_rule: dict[str, Any]
+    token_request: str
 
 
 # ---------------------------------------------------------------------------
