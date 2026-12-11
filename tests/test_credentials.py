@@ -1,4 +1,5 @@
 import base64
+import pathlib
 
 import anyio
 import httpx2
@@ -125,3 +126,81 @@ async def test_concurrent_async_callers_share_one_fetch(api: MockAPI, clock: Clo
             group.start_soon(get, client)
     assert sum(r.path == "/v1/oauth/token" for r in api.requests) == 1
     assert sum(r.path == "/v1/users" for r in api.requests) == 10
+
+
+WORKLOAD_TOKEN = {"access_token": "eyJ.principal", "token_type": "Bearer", "expires_in": 600, "scope": "user.read"}
+
+
+def workload_routed(api: MockAPI) -> MockAPI:
+    """Answer the token endpoint with WORKLOAD_TOKEN and anything else with {}."""
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/v1/oauth/token":
+            return httpx2.Response(200, json=WORKLOAD_TOKEN)
+        return httpx2.Response(200, json={"ok": True})
+
+    return api.answer(answer)
+
+
+async def test_workload_identity_swaps_a_fresh_token_once_and_reuses_the_answer(
+    api: MockAPI, kind: Kind, clock: Clock
+) -> None:
+    issued: list[str] = []
+
+    def identity() -> str:
+        issued.append(f"workload-{len(issued) + 1}")
+        return issued[-1]
+
+    client = workload_routed(api).client(
+        kind, api_key=None, trust_source_id="ts1", identity_token=identity, scopes=["user.read"]
+    )
+    await get(client)
+    await get(client)
+    exchanges = [r for r in api.requests if r.path == "/v1/oauth/token"]
+    assert len(exchanges) == 1
+    assert exchanges[0].form == {
+        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "subject_token": "workload-1",
+        "audience": "ts1",
+        "scope": "user.read",
+    }
+    assert "authorization" not in exchanges[0].headers
+    assert [r.headers["authorization"] for r in api.requests if r.path == "/v1/users"] == ["Bearer eyJ.principal"] * 2
+
+    clock.now += 600 - 60
+    await get(client)
+    assert issued == ["workload-1", "workload-2"]
+
+
+async def test_workload_identity_exchange_isnt_retried_and_raises(api: MockAPI, kind: Kind) -> None:
+    api.answer({"status": 400, "json": {"error": "invalid_request", "error_description": "not accepted"}})
+    client = api.client(kind, api_key=None, trust_source_id="ts1", identity_token=lambda: "eyJ")
+    with pytest.raises(OAuthError) as raised:
+        await get(client)
+    assert raised.value.code == "invalid_request"
+    assert len(api.requests) == 1
+
+
+async def test_workload_identity_reads_the_environment(
+    api: MockAPI, kind: Kind, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    token_file = tmp_path / "token"
+    token_file.write_text("projected-1\n")
+    monkeypatch.setenv("QEET_ID_IDENTITY_TOKEN_FILE", str(token_file))
+    client = workload_routed(api).client(kind, api_key=None, trust_source_id="ts-env")
+    await get(client)
+    assert api.requests[0].form["subject_token"] == "projected-1"
+    assert api.requests[0].form["audience"] == "ts-env"
+
+
+def test_workload_identity_needs_its_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("QEET_ID_TRUST_SOURCE_ID", "QEET_ID_IDENTITY_TOKEN_FILE", "QEET_ID_IDENTITY_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match="QEET_ID_IDENTITY_TOKEN_FILE"):
+        QeetID(trust_source_id="ts1")
+    with pytest.raises(ValueError, match="QEET_ID_TRUST_SOURCE_ID"):
+        QeetID(identity_token=lambda: "eyJ")
+    with pytest.raises(ValueError, match="one credential"):
+        QeetID(api_key="qk_x", trust_source_id="ts1", identity_token=lambda: "eyJ")
+    assert "eyJ" not in repr(async_credentials.AsyncWorkloadIdentityAuth("ts1", lambda: "eyJ.secret"))

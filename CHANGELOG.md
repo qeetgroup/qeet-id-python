@@ -6,6 +6,20 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **Workload identity federation.** `QeetID(trust_source_id=..., identity_token=...)` (and `AsyncQeetID`) swaps
+  the workload's own token for a service principal's access token (RFC 8693 token exchange, no client secret),
+  cached and renewed; `scopes` narrows it. `qeet_id.workload` holds the identity token sources:
+  `identity_token_from_file` (Kubernetes), `identity_token_from_env` (GitLab CI), `github_actions_identity_token`,
+  `google_identity_token`, `azure_managed_identity_token`, or any callable (AWS `sts:GetWebIdentityToken`).
+  Settings may come from `QEET_ID_TRUST_SOURCE_ID` with `QEET_ID_IDENTITY_TOKEN_FILE` or `QEET_ID_IDENTITY_TOKEN`.
+  `oauth.workload_token_grant` runs one exchange.
+- `workload_identity`: the platform presets, `trust_sources` (list, create, get, update, delete, test a token) and
+  `rules` (list, create, get, update, delete).
+- The contract snapshot carries the workload identity operations from the server's
+  `feat/workload-identity-federation` branch; regenerate it from `origin/develop` once that lands.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

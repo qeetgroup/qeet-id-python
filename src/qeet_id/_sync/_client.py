@@ -1,7 +1,7 @@
 # Generated from qeet_id/_async/_client.py by scripts/unasync.py. Edit that file, not this one.
 """The synchronous Qeet ID client."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from types import TracebackType
 from typing import Self
 
@@ -10,7 +10,12 @@ import httpx2
 from qeet_id._config import build_user_agent, check_headers, check_max_retries, check_timeout, normalize_base_url
 from qeet_id._constants import DEFAULT_BASE_URL, DEFAULT_MAX_RETRIES, DEFAULT_TIMEOUT
 from qeet_id._options import AppInfo
-from qeet_id._sync._credentials import APIKeyAuth, ClientCredentialsAuth, Credential
+from qeet_id._sync._credentials import (
+    APIKeyAuth,
+    ClientCredentialsAuth,
+    Credential,
+    WorkloadIdentityAuth,
+)
 from qeet_id._sync._transport import Transport
 from qeet_id._sync.resources.access import (
     AuthPolicies,
@@ -40,6 +45,7 @@ from qeet_id._sync.resources.federation import (
     SAMLServiceProviders,
     ServicePrincipals,
     SocialProviders,
+    WorkloadIdentity,
 )
 from qeet_id._sync.resources.identity import (
     Branding,
@@ -60,6 +66,7 @@ from qeet_id._sync.resources.operations import (
     RateLimits,
     Retention,
 )
+from qeet_id.workload import IdentityTokenSource, workload_settings
 
 __all__ = ["QeetID"]
 
@@ -75,8 +82,10 @@ class QeetID:
             user = client.users.get(user_id)
 
     Give it one credential: an ``api_key`` (sent as ``Authorization: ApiKey <key>``),
-    or a service principal's ``client_id`` and ``client_secret``, exchanged for an
-    access token that is cached and renewed shortly before it expires. A client
+    a service principal's ``client_id`` and ``client_secret``, exchanged for an
+    access token that is cached and renewed shortly before it expires, or a
+    ``trust_source_id`` (workload identity federation): the workload's own token,
+    from ``identity_token``, swapped for the mapped service principal's. A client
     without one can still call the endpoints that authenticate otherwise: the
     OAuth endpoints, directory sign-in, agent tokens and credential verification.
 
@@ -84,6 +93,11 @@ class QeetID:
         api_key: A server-side API key (``qk_…``). Keep it out of browsers, source control and logs.
         client_id: A service principal's client ID, with ``client_secret``.
         client_secret: The service principal's secret.
+        trust_source_id: A workload trust source's id; the workload's token from ``identity_token`` (see
+            ``qeet_id.workload``) is swapped for a service principal's. Either may come from the environment:
+            ``QEET_ID_TRUST_SOURCE_ID``, and ``QEET_ID_IDENTITY_TOKEN_FILE`` or ``QEET_ID_IDENTITY_TOKEN``.
+        identity_token: Where the workload's own token comes from, called at every exchange.
+        scopes: With ``trust_source_id``, narrows the token to these scopes of the principal's.
         base_url: The API. Must be https, except for a loopback host. Default ``https://api.id.qeet.in``.
         timeout: Seconds each attempt may wait to connect, send or read; or an ``httpx2.Timeout``. Default 30.
         max_retries: Retries of a retry-safe request after a transient failure. Default 2; 0 turns them off.
@@ -103,6 +117,9 @@ class QeetID:
         *,
         client_id: str | None = None,
         client_secret: str | None = None,
+        trust_source_id: str | None = None,
+        identity_token: IdentityTokenSource | None = None,
+        scopes: Sequence[str] | None = None,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float | httpx2.Timeout = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
@@ -111,9 +128,14 @@ class QeetID:
         http_client: httpx2.Client | None = None,
     ) -> None:
         credential: Credential | None = None
-        if api_key is not None:
-            if client_id is not None or client_secret is not None:
-                raise ValueError("Give the client one credential: an api_key, or a client_id and client_secret.")
+        workload = trust_source_id is not None or identity_token is not None
+        if sum((api_key is not None, client_id is not None or client_secret is not None, workload)) > 1:
+            raise ValueError(
+                "Give the client one credential: an api_key, a client_id and client_secret, or a trust_source_id."
+            )
+        if workload:
+            credential = WorkloadIdentityAuth(*workload_settings(trust_source_id, identity_token, scopes))
+        elif api_key is not None:
             if not isinstance(api_key, str) or not api_key.strip():
                 raise ValueError("api_key must be a non-empty string when given.")
             credential = APIKeyAuth(api_key.strip())
@@ -155,6 +177,7 @@ class QeetID:
         self.oauth = OAuth(transport)
         self.applications = Applications(transport)
         self.service_principals = ServicePrincipals(transport)
+        self.workload_identity = WorkloadIdentity(transport)
         self.saml_connections = SAMLConnections(transport)
         self.saml_service_providers = SAMLServiceProviders(transport)
         self.ldap_connections = LDAPConnections(transport)
