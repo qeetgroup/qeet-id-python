@@ -444,6 +444,49 @@ The OAuth endpoints answer errors in the RFC 6749 shape, raised as `OAuthError` 
 `slow_down`, `access_denied` and `expired_token`. Confidential applications authenticate with HTTP Basic
 (`client_secret_basic`); single-use grants are never retried.
 
+### 🤖 Agents acting for people: delegation chains
+
+`token_exchange_grant` with an `actor_token` hands a person's work to an AI agent (RFC 8693). The token keeps the
+person as `sub` and names the agent in `act`; when the agent hands work on, the sub-agent goes outermost and the agent
+nests beneath it. Scopes only ever narrow: the person's, what the agent holds, the organization's list.
+
+```python
+from qeet_id.tokens import delegation_chain, is_delegated
+
+# The planner agent acts for Ada; then it hands one task to the writer agent.
+for_planner = client.oauth.token_exchange_grant(
+    client_id=app_id, client_secret=app_secret, subject_token=adas_token, actor_token=planner_token
+)
+for_writer = client.oauth.token_exchange_grant(
+    client_id=app_id,
+    client_secret=app_secret,
+    subject_token=for_planner["access_token"],
+    actor_token=writer_token,
+    scope="files.read",
+)
+
+# In the MCP server: who is acting, first to last, and why the token holds what it holds.
+claims = verifier.verify(bearer_token)
+if is_delegated(claims):
+    for actor in delegation_chain(claims["act"]):
+        print(actor.get("actor_type"), actor["sub"], "acts for", claims["sub"])
+explained = client.oauth.introspect(bearer_token, client_id=mcp_id, client_secret=mcp_secret, explain=True)
+print(explained["delegation"]["summary"])  # "agent …, then agent … acts for user … with files.read, …"
+```
+
+Introspection answers `active: False` as soon as any agent in the chain is suspended or stopped by the kill switch.
+The organization's ceilings, and the explanation of any delegated token from its audit event:
+
+```python
+client.applications.delegation.set_policy(
+    org_id,
+    max_depth=2,  # person → agent → sub-agent, no deeper
+    scopes=["files.read", "mail.draft"],  # the only scopes agents may be given
+    may_act={"actor_types": ["agent"], "actors": None, "agents_act_for": "sponsor"},
+)
+client.applications.delegation.explain(org_id, token_id_from_audit_event)
+```
+
 ## 🗂️ Directory sign-in
 
 `ldap_connections.authenticate` signs a person in with their directory password. The result is tokens, or a

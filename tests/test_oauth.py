@@ -13,6 +13,7 @@ from qeet_id import (
     QeetID,
     ServiceUnavailableError,
 )
+from qeet_id.tokens import delegation_chain, is_delegated
 
 from .conftest import Kind, MockAPI, envelope, run
 
@@ -160,6 +161,42 @@ async def test_token_exchange_defaults_the_token_types(api: MockAPI, kind: Kind)
     await run(api.client(kind).oauth.token_exchange_grant(client_id="app", subject_token="st"))
     assert api.last.form["subject_token_type"] == "urn:ietf:params:oauth:token-type:access_token"
     assert "actor_token_type" not in api.last.form
+
+
+async def test_introspection_explains_a_delegation_chain(api: MockAPI, kind: Kind) -> None:
+    act = {
+        "sub": "agent-b",
+        "actor_type": "agent",
+        "agent_id": "agent-b",
+        "act": {"sub": "agent-a", "actor_type": "agent", "agent_id": "agent-a"},
+    }
+    delegation = {
+        "token_id": "t2",
+        "subject": {"sub": "u1", "actor_type": "user"},
+        "chain": [],
+        "scope": ["files.read"],
+        "depth": 2,
+        "max_depth": 2,
+        "complete": True,
+        "hops": [],
+        "summary": "agent agent-a, then agent agent-b acts for user u1 with files.read, 2 of at most 2 exchanges deep.",
+        "trace": ["subject: user u1", "depth 2 of at most 2"],
+    }
+    api.answer({"json": {"active": True, "sub": "u1", "exchange_depth": 2, "act": act, "delegation": delegation}})
+    result = await run(api.client(kind).oauth.introspect("t", client_id="mcp", client_secret="s", explain=True))
+    assert api.last.form["explain"] == "true"
+    assert is_delegated(result)
+    assert [a["sub"] for a in delegation_chain(result["act"])] == ["agent-a", "agent-b"]
+    assert "act" not in delegation_chain(result["act"])[0]
+    assert result["delegation"]["summary"].startswith("agent agent-a")
+
+
+async def test_introspection_without_explain_sends_none(api: MockAPI, kind: Kind) -> None:
+    api.answer({"json": {"active": True, "sub": "u1"}})
+    result = await run(api.client(kind).oauth.introspect("t", client_id="mcp", client_secret="s"))
+    assert "explain" not in api.last.form
+    assert not is_delegated(result)
+    assert delegation_chain(None) == []
 
 
 async def test_discovery_sends_no_credential(api: MockAPI, kind: Kind) -> None:

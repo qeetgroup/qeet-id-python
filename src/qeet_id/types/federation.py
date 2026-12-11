@@ -1,6 +1,8 @@
 """Federation: OAuth, applications, service principals, SAML, LDAP, SCIM, social sign-in, admin portal."""
 
-from typing import Any, Literal, NotRequired, Required, TypedDict
+from typing import Literal, NotRequired, Required, TypedDict
+
+from qeet_id._claims import AccessTokenActor
 
 __all__ = [
     "AdminPortalCapability",
@@ -18,6 +20,11 @@ __all__ = [
     "ConnectionCheck",
     "ConnectionStatus",
     "ConnectionTestResult",
+    "DelegationExplanation",
+    "DelegationHop",
+    "DelegationParty",
+    "DelegationPolicy",
+    "DelegationPolicyParams",
     "DeviceAuthorization",
     "DiscoveryDocument",
     "Introspection",
@@ -28,6 +35,7 @@ __all__ = [
     "LDAPMfaChallengeResult",
     "LDAPTestResult",
     "LDAPTokensResult",
+    "MayAct",
     "MfaChallenge",
     "MfaFactor",
     "OAuthDeviceAuthorization",
@@ -57,6 +65,7 @@ __all__ = [
     "SCIMTokenRotated",
     "SCIMUser",
     "SSOGroupMapping",
+    "ScopeRemoval",
     "ServicePrincipal",
     "ServicePrincipalCreateParams",
     "ServicePrincipalCreated",
@@ -145,8 +154,92 @@ class Introspection(TypedDict, total=False):
     sid: str
     actor_type: Literal["user", "service", "agent"] | str
     agent_id: str
-    act: dict[str, Any]
-    """RFC 8693: the party acting for the subject, ``{"sub": …}``."""
+    act: AccessTokenActor
+    """RFC 8693 §4.1: the current actor, the earlier ones nested; ``qeet_id.tokens.delegation_chain`` lists them."""
+    exchange_depth: int
+    """How many token exchanges produced the token."""
+    delegation: "DelegationExplanation"
+    """With ``explain=True``: the delegation chain explained hop by hop."""
+
+
+class DelegationParty(TypedDict):
+    """The person a token is about, or one actor in its delegation chain."""
+
+    sub: str
+    actor_type: Literal["agent", "service", "user"] | str
+    agent_id: NotRequired[str]
+
+
+class ScopeRemoval(TypedDict):
+    """A scope a token exchange left out, and why."""
+
+    scope: str
+    reason: (
+        Literal["client_not_registered", "not_consented", "actor_lacks", "organization_ceiling", "not_requested"] | str
+    )
+
+
+class DelegationHop(TypedDict):
+    """One token exchange in a chain, and how the scopes narrowed."""
+
+    depth: int
+    grant: str
+    token_id: str
+    parent_token_id: str
+    client_id: str
+    actor: DelegationParty | None
+    """``None`` for an exchange with no actor token, which keeps the chain."""
+    scopes_held: list[str]
+    scopes_granted: list[str]
+    scopes_removed: list[ScopeRemoval]
+    resource: NotRequired[str]
+    exchanged_at: str
+    expires_at: str
+
+
+class DelegationExplanation(TypedDict):
+    """A token's delegation chain explained: structured hops, a one-line ``summary`` and ``trace`` lines."""
+
+    token_id: str
+    subject: DelegationParty
+    chain: list[DelegationParty]
+    """The actors, the first to act for the subject first."""
+    scope: list[str]
+    depth: int
+    max_depth: int
+    complete: bool
+    """``False`` when an earlier hop's record is gone (kept 30 days after its token expires)."""
+    hops: list[DelegationHop]
+    summary: str
+    trace: list[str]
+
+
+class MayAct(TypedDict):
+    """Who may act for the organization's people (RFC 8693 §4.4 ``may_act``, as policy)."""
+
+    actor_types: list[Literal["agent", "service", "user"]]
+    actors: list[str] | None
+    """When set, only these agents, service principals or people may act."""
+    agents_act_for: Literal["members", "sponsor"]
+
+
+class DelegationPolicy(TypedDict):
+    """The organization's ceilings on delegation by token exchange."""
+
+    max_depth: int
+    """How many exchanges deep a token may be, 1 to 5 (default 2)."""
+    scopes: list[str] | None
+    """The only scopes a delegated token may hold; ``None`` for no list of the organization's own."""
+    may_act: MayAct
+    updated_at: str | None
+
+
+class DelegationPolicyParams(TypedDict, total=False):
+    """A whole new policy: ``scopes=None`` sets no list, ``[]`` delegates nothing; no ``may_act`` keeps the default."""
+
+    max_depth: Required[int]
+    scopes: list[str] | None
+    may_act: MayAct
 
 
 class OAuthGrant(TypedDict):
