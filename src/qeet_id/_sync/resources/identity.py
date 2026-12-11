@@ -7,6 +7,7 @@ from qeet_id._options import RequestOptions
 from qeet_id._pagination import ListResult, Page
 from qeet_id._request import path
 from qeet_id._sync._resource import APIResource
+from qeet_id._sync._transport import Transport
 from qeet_id.types.identity import (
     BrandingUpdateParams,
     BulkImportResult,
@@ -41,7 +42,15 @@ from qeet_id.types.identity import (
     UserUpdateParams,
 )
 
-__all__ = ["Branding", "Domains", "Groups", "Invitations", "Organizations", "Users"]
+__all__ = [
+    "Branding",
+    "Domains",
+    "Groups",
+    "Invitations",
+    "Organizations",
+    "TestOrganizations",
+    "Users",
+]
 
 _IMPORT_CONTENT_TYPES: dict[BulkImportSource, str] = {
     "auth0": "application/x-ndjson",
@@ -50,8 +59,41 @@ _IMPORT_CONTENT_TYPES: dict[BulkImportSource, str] = {
 }
 
 
+class TestOrganizations(APIResource):
+    """The organization's test organizations: organizations of their own for development or staging.
+
+    A test organization has its parent's plan and isn't billed. An API key may list and read them; creating,
+    joining, resetting and deleting one are a signed-in person's actions, and refuse an API key.
+    """
+
+    def list(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> ListResult[Organization]:
+        """List the organization's test organizations, newest first; ``truncated`` when the server's cap cut it."""
+        return self._list(
+            path("/v1/organizations/{}/test-organizations", organization_id), request_options=request_options
+        )
+
+    def get(
+        self, organization_id: str, test_organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> Organization:
+        """Return one of the organization's test organizations; any other ID raises ``NotFoundError``."""
+        return self._request(
+            "GET",
+            path("/v1/organizations/{}/test-organizations/{}", organization_id, test_organization_id),
+            request_options=request_options,
+        )
+
+
 class Organizations(APIResource):
     """The API key's organization. Listing and creating organizations are a signed-in person's actions."""
+
+    __slots__ = ("test_organizations",)
+
+    def __init__(self, transport: Transport) -> None:
+        super().__init__(transport)
+        self.test_organizations = TestOrganizations(transport)
+        """The organization's test organizations."""
 
     def get(self, organization_id: str, /, *, request_options: RequestOptions | None = None) -> Organization:
         return self._request("GET", path("/v1/organizations/{}", organization_id), request_options=request_options)

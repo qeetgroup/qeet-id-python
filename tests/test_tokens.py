@@ -124,6 +124,12 @@ async def test_a_valid_token_returns_its_claims(kind: Kind, clock: Clock) -> Non
     assert v.jwks_url == "https://api.id.qeet.in/.well-known/jwks.json"
 
 
+async def test_a_test_organizations_token_says_so(kind: Kind, clock: Clock) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")))
+    assert (await run(v.verify(token(claims(test_organization=True)))))["test_organization"] is True
+    assert "test_organization" not in await run(v.verify(token(claims())))
+
+
 def test_issuer_and_audience_are_required() -> None:
     with pytest.raises(ValueError, match="issuer"):
         TokenVerifier(issuer="", audience=AUDIENCE)

@@ -3,6 +3,7 @@
 from typing import Literal, Unpack
 
 from qeet_id._async._resource import AsyncAPIResource
+from qeet_id._async._transport import AsyncTransport
 from qeet_id._options import RequestOptions
 from qeet_id._pagination import AsyncPaginator, ListResult
 from qeet_id._request import path
@@ -40,7 +41,15 @@ from qeet_id.types.identity import (
     UserUpdateParams,
 )
 
-__all__ = ["AsyncBranding", "AsyncDomains", "AsyncGroups", "AsyncInvitations", "AsyncOrganizations", "AsyncUsers"]
+__all__ = [
+    "AsyncBranding",
+    "AsyncDomains",
+    "AsyncGroups",
+    "AsyncInvitations",
+    "AsyncOrganizations",
+    "AsyncTestOrganizations",
+    "AsyncUsers",
+]
 
 _IMPORT_CONTENT_TYPES: dict[BulkImportSource, str] = {
     "auth0": "application/x-ndjson",
@@ -49,8 +58,41 @@ _IMPORT_CONTENT_TYPES: dict[BulkImportSource, str] = {
 }
 
 
+class AsyncTestOrganizations(AsyncAPIResource):
+    """The organization's test organizations: organizations of their own for development or staging.
+
+    A test organization has its parent's plan and isn't billed. An API key may list and read them; creating,
+    joining, resetting and deleting one are a signed-in person's actions, and refuse an API key.
+    """
+
+    async def list(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> ListResult[Organization]:
+        """List the organization's test organizations, newest first; ``truncated`` when the server's cap cut it."""
+        return await self._list(
+            path("/v1/organizations/{}/test-organizations", organization_id), request_options=request_options
+        )
+
+    async def get(
+        self, organization_id: str, test_organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> Organization:
+        """Return one of the organization's test organizations; any other ID raises ``NotFoundError``."""
+        return await self._request(
+            "GET",
+            path("/v1/organizations/{}/test-organizations/{}", organization_id, test_organization_id),
+            request_options=request_options,
+        )
+
+
 class AsyncOrganizations(AsyncAPIResource):
     """The API key's organization. Listing and creating organizations are a signed-in person's actions."""
+
+    __slots__ = ("test_organizations",)
+
+    def __init__(self, transport: AsyncTransport) -> None:
+        super().__init__(transport)
+        self.test_organizations = AsyncTestOrganizations(transport)
+        """The organization's test organizations."""
 
     async def get(self, organization_id: str, /, *, request_options: RequestOptions | None = None) -> Organization:
         return await self._request(

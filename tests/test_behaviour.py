@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from qeet_id import ListResult, ServiceUnavailableError
+from qeet_id import ListResult, NotFoundError, ServiceUnavailableError
 
 from .conftest import Kind, MockAPI, collect, envelope, run
 
@@ -123,6 +123,27 @@ async def test_lists_report_truncation(api: MockAPI, kind: Kind) -> None:
     secrets = await run(api.client(kind).secrets.list("t1"))
     assert secrets.truncated is True
     assert [s["id"] for s in secrets] == ["s1"]
+
+
+async def test_test_organizations_carry_their_parent(api: MockAPI, kind: Kind) -> None:
+    staging = {
+        "id": "to1",
+        "slug": "acme-staging",
+        "name": "Acme staging",
+        "plan": "free",
+        "parent_organization_id": "t1",
+    }
+    client = api.answer(
+        {"json": {"items": [staging], "truncated": True}},
+        {"json": staging},
+        {"status": 404, "json": envelope("not_found")},
+    ).client(kind)
+    tests = await run(client.organizations.test_organizations.list("t1"))
+    assert tests.truncated is True
+    assert [t["parent_organization_id"] for t in tests] == ["t1"]
+    assert (await run(client.organizations.test_organizations.get("t1", "to1")))["parent_organization_id"] == "t1"
+    with pytest.raises(NotFoundError):
+        await run(client.organizations.test_organizations.get("t1", "other"))
 
 
 async def test_paged_lists_walk_every_page(api: MockAPI, kind: Kind) -> None:

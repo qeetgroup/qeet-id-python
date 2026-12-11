@@ -71,6 +71,11 @@ class Organization(TypedDict):
     updated_at: str
     deletion_due_at: NotRequired[str | None]
     """When a scheduled deletion takes effect; ``None`` when none is scheduled."""
+    parent_organization_id: NotRequired[str | None]
+    """For a test organization, the organization it belongs to, whose plan it has; ``None`` for any other.
+
+    A test organization's own ``plan`` stays ``free``: it isn't billed.
+    """
     member_count: NotRequired[int]
     mfa_enabled_count: NotRequired[int]
 

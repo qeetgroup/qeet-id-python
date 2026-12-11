@@ -37,5 +37,7 @@ class AccessTokenClaims(TypedDict, total=False):
     """RFC 9068: the application the token was issued to."""
     exchange_depth: int
     """How many token exchanges produced this token."""
+    test_organization: bool
+    """``True`` on a token issued in a test organization; absent for any other organization."""
     claims: dict[str, Any]
     """Claims an authentication hook added."""

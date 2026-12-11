@@ -163,6 +163,23 @@ The SDK covers the calls an API key may make. A person's own account (their sess
 changes) is theirs to manage through the hosted pages. What isn't wrapped yet is listed in
 [docs/FUTURE.md](docs/FUTURE.md).
 
+### 🧪 Test organizations
+
+A test organization is an organization of its own for development or staging, under yours: its people, applications
+and settings are its own, it has your plan, and it isn't billed. An API key may list and read them; creating, joining,
+resetting and deleting one are a person's actions in the console, and refuse an API key
+(`organization.test_needs_person`, or `step_up_required`).
+
+```python
+tests = client.organizations.test_organizations.list(organization_id)  # ListResult; tests.truncated if capped
+staging = client.organizations.test_organizations.get(organization_id, test_organization_id)
+staging["parent_organization_id"]  # the parent; None on any other organization
+```
+
+Every token issued in a test organization carries `test_organization: True` (`AccessTokenClaims`, introspection);
+it's absent anywhere else, so your API can tell a test sign-in from a real one: `claims.get("test_organization",
+False)`. Billing changes inside one raise `ConflictError` with `code` `organization.test_billed_by_parent`.
+
 ## 🚨 Errors
 
 Every failure is raised. Catch the class, or branch on `code`, never on the message.
