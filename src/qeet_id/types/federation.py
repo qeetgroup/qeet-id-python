@@ -15,6 +15,8 @@ __all__ = [
     "ApplicationUpdateParams",
     "BackchannelAuthentication",
     "ClientCredentialsToken",
+    "ClientRegistration",
+    "ClientRegistrationParams",
     "ConnectionCheck",
     "ConnectionStatus",
     "ConnectionTestResult",
@@ -57,6 +59,8 @@ __all__ = [
     "SCIMTokenRotated",
     "SCIMUser",
     "SSOGroupMapping",
+    "SelfRegistrationPolicy",
+    "SelfRegistrationPolicyParams",
     "ServicePrincipal",
     "ServicePrincipalCreateParams",
     "ServicePrincipalCreated",
@@ -226,6 +230,38 @@ class DiscoveryDocument(TypedDict, total=False):
     token_endpoint_auth_methods_supported: list[str]
     resource_indicators_supported: bool
     actor_types_supported: list[str]
+    registration_endpoint: str
+    client_id_metadata_document_supported: bool
+
+
+class ClientRegistrationParams(TypedDict, total=False):
+    """RFC 7591 client metadata; only public clients register themselves."""
+
+    redirect_uris: Required[list[str]]
+    """https, or http on 127.0.0.1, [::1] or localhost for a native app; at most 10."""
+    client_name: str
+    grant_types: list[str]
+    response_types: list[str]
+    token_endpoint_auth_method: Literal["none"]
+    scope: str
+    software_id: str
+    software_version: str
+
+
+class ClientRegistration(TypedDict):
+    """RFC 7591 section 3.2.1: the registration. There is no registration access token."""
+
+    client_id: str
+    """Starts with ``qdc_``."""
+    client_id_issued_at: int
+    redirect_uris: list[str]
+    grant_types: list[str]
+    response_types: list[str]
+    token_endpoint_auth_method: Literal["none"] | str
+    client_name: NotRequired[str]
+    scope: NotRequired[str]
+    software_id: NotRequired[str]
+    software_version: NotRequired[str]
 
 
 # ---------------------------------------------------------------------------
@@ -254,6 +290,33 @@ class Application(TypedDict):
     client_uri: str
     web_origins: list[str]
     """Browser origins allowed to call the token endpoints."""
+    registration: Literal["administrator", "dynamic", "metadata_document"] | str
+    """How it came: added by an administrator, or self-registered by an MCP client (unverified)."""
+    external_client_id: str
+    """The client ID a self-registered application presents; empty for an administrator's."""
+    verified: bool
+    pending_approval: bool
+    """A self-registered application nobody signs in to until an administrator approves it."""
+    approved_at: str | None
+    approved_by: str | None
+    last_used_at: str | None
+
+
+class SelfRegistrationPolicy(TypedDict):
+    """How an organization takes MCP clients that register themselves."""
+
+    enabled: bool
+    scopes: list[str]
+    approval_mode: Literal["open", "approval", "trusted_only"] | str
+    trusted_domains: list[str]
+    updated_at: str | None
+
+
+class SelfRegistrationPolicyParams(TypedDict, total=False):
+    enabled: Required[bool]
+    scopes: list[str]
+    approval_mode: Literal["open", "approval", "trusted_only"]
+    trusted_domains: list[str]
 
 
 class ApplicationCreateParams(TypedDict, total=False):

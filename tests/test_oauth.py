@@ -210,3 +210,33 @@ def test_the_guard_needs_an_audience_and_a_confidential_client() -> None:
         oauth.create_token_guard(audience="https://x.example", client_id="a", client_secret="")
     created = oauth.create_token_guard(audience="https://x.example", client_id="a", client_secret="hidden")
     assert "hidden" not in repr(created)
+
+
+REGISTRATION = {
+    "client_id": "qdc_0b7f9a52-6c1d-4e8f-9a3b-5d2e7c4f1a60",
+    "client_id_issued_at": 1796515200,
+    "redirect_uris": ["http://127.0.0.1/callback"],
+    "grant_types": ["authorization_code"],
+    "response_types": ["code"],
+    "token_endpoint_auth_method": "none",
+}
+
+
+async def test_register_client_sends_json_without_the_api_key(api: MockAPI, kind: Kind) -> None:
+    api.answer({"status": 201, "json": REGISTRATION})
+    registration = await run(
+        api.client(kind).oauth.register_client(client_name="Notes CLI", redirect_uris=["http://127.0.0.1/callback"])
+    )
+    assert registration["client_id"].startswith("qdc_")
+    assert (api.last.method, api.last.path) == ("POST", "/v1/oauth/register")
+    assert "authorization" not in api.last.headers
+    assert api.last.json == {"client_name": "Notes CLI", "redirect_uris": ["http://127.0.0.1/callback"]}
+
+
+@pytest.mark.parametrize("error", ["invalid_redirect_uri", "invalid_client_metadata"])
+async def test_register_client_refusals_are_oauth_errors_never_retried(api: MockAPI, kind: Kind, error: str) -> None:
+    api.answer({"status": 400, "json": {"error": error, "error_description": "No."}}, {"status": 503})
+    with pytest.raises(OAuthError) as caught:
+        await run(api.client(kind).oauth.register_client(redirect_uris=["cursor://cb"]))
+    assert (caught.value.status, caught.value.code) == (400, error)
+    assert len(api.requests) == 1

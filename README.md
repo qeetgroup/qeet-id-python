@@ -388,6 +388,31 @@ guard = client.oauth.create_token_guard(
 claims = guard.verify(bearer_token, ["files:read"])  # AuthenticationError (401) or PermissionDeniedError (403)
 ```
 
+### 🛰️ MCP servers
+
+An MCP server protected by Qeet ID serves RFC 9728 metadata that names Qeet ID, and answers a refused token with a
+`WWW-Authenticate` header pointing to it (MCP authorization, revision 2025-11-25):
+
+```python
+from qeet_id.mcp import challenge_for, protected_resource_metadata
+
+resource = "https://mcp.brightleaffoods.in"  # the RFC 8707 resource your organization registered
+metadata = protected_resource_metadata(resource, issuer, scopes_supported=["files:read"])
+# serve json.dumps(metadata) at /.well-known/oauth-protected-resource
+
+try:
+    guard.verify(bearer_token, ["files:read"])
+except (AuthenticationError, PermissionDeniedError) as error:
+    status, header = challenge_for(
+        error, resource_metadata_url=f"{resource}/.well-known/oauth-protected-resource", scope="files:read"
+    )
+```
+
+MCP clients register themselves (a client ID metadata document, or `client.oauth.register_client`, RFC 7591) and join
+your organization on their first sign-in, unverified. `client.applications.set_self_registration_policy(organization_id,
+enabled=True, approval_mode="approval", trusted_domains=["claude.ai"])` decides which may, and
+`client.applications.approve(organization_id, application_id)` lets one waiting for approval in.
+
 ## 🤝 OAuth
 
 ```python

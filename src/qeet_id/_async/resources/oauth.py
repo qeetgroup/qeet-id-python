@@ -1,6 +1,7 @@
 """OAuth 2.0 and OpenID Connect with Qeet ID as the authorization server (federation.yaml)."""
 
 from collections.abc import Sequence
+from typing import Unpack
 
 from qeet_id._async._resource import AsyncAPIResource
 from qeet_id._async._transport import AsyncTransport
@@ -11,6 +12,8 @@ from qeet_id._request import path
 from qeet_id.types.federation import (
     BackchannelAuthentication,
     ClientCredentialsToken,
+    ClientRegistration,
+    ClientRegistrationParams,
     DeviceAuthorization,
     DiscoveryDocument,
     Introspection,
@@ -279,6 +282,24 @@ class AsyncOAuth(AsyncAPIResource):
         """Poll once for a backchannel (CIBA) request's tokens. Pending and refused requests raise as above."""
         form: dict[str, str | None] = {"grant_type": GRANT_CIBA, "auth_req_id": auth_req_id}
         return await self._grant(form, client_id, client_secret, request_options, confidential=True)
+
+    async def register_client(
+        self, *, request_options: RequestOptions | None = None, **params: Unpack[ClientRegistrationParams]
+    ) -> ClientRegistration:
+        """Register a public client by RFC 7591 dynamic client registration, as an MCP client does.
+
+        No API key is sent. It joins an organization on the first sign-in that names one of its
+        resources. Refusals raise ``OAuthError`` with ``invalid_redirect_uri`` or
+        ``invalid_client_metadata``. Never retried: a repeat would register another client.
+        """
+        return await self._request(
+            "POST",
+            "/v1/oauth/register",
+            json=params,
+            authenticate=False,
+            retries=False,
+            request_options=request_options,
+        )
 
     async def device_authorization(
         self,

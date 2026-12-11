@@ -41,6 +41,8 @@ from qeet_id.types.federation import (
     SCIMTokenCreated,
     SCIMTokenRotated,
     SCIMUser,
+    SelfRegistrationPolicy,
+    SelfRegistrationPolicyParams,
     ServicePrincipal,
     ServicePrincipalCreated,
     ServicePrincipalCreateParams,
@@ -210,6 +212,42 @@ class AsyncApplications(AsyncAPIResource):
         await self._request(
             "POST",
             path("/v1/organizations/{}/oidc/clients/{}/review", organization_id, application_id),
+            request_options=request_options,
+        )
+
+    async def approve(
+        self, organization_id: str, application_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> Application:
+        """Let a self-registered application waiting for approval sign people in (409 if it isn't waiting)."""
+        return await self._request(
+            "POST",
+            path("/v1/organizations/{}/oidc/clients/{}/approve", organization_id, application_id),
+            request_options=request_options,
+        )
+
+    async def get_self_registration_policy(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> SelfRegistrationPolicy:
+        """How the organization takes MCP clients that register themselves."""
+        return await self._request(
+            "GET",
+            path("/v1/organizations/{}/oidc/dynamic-registration", organization_id),
+            request_options=request_options,
+        )
+
+    async def set_self_registration_policy(
+        self,
+        organization_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[SelfRegistrationPolicyParams],
+    ) -> SelfRegistrationPolicy:
+        """Replace the self-registration policy; what is left out takes its default."""
+        return await self._request(
+            "PUT",
+            path("/v1/organizations/{}/oidc/dynamic-registration", organization_id),
+            json=params,
             request_options=request_options,
         )
 
