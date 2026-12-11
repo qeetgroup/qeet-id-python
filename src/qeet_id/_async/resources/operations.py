@@ -11,6 +11,7 @@ from qeet_id._request import path
 from qeet_id.types.operations import (
     AnalyticsOverview,
     AnalyticsOverviewParams,
+    AnomalySuspension,
     AuditAnomaly,
     AuditAnomalySettings,
     AuditAnomalySettingsUpdateParams,
@@ -34,6 +35,8 @@ from qeet_id.types.operations import (
     LogSinkTestResult,
     OrganizationRateLimits,
     PaymentMethod,
+    PrivilegeAlertSettings,
+    PrivilegeAlertSettingsUpdateParams,
     RateLimitsUpdateParams,
     RetentionPolicy,
     RetentionPreview,
@@ -90,6 +93,42 @@ class AsyncAuditAnomalies(AsyncAPIResource):
         await self._request(
             "POST",
             path("/v1/organizations/{}/audit/anomalies/{}/resolve", organization_id, anomaly_id),
+            request_options=request_options,
+        )
+
+    async def suspend(
+        self, organization_id: str, anomaly_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> AnomalySuspension:
+        """Suspend the account an open anomaly is about, as ``users.update`` would, and resolve it as suspended."""
+        return await self._request(
+            "POST",
+            path("/v1/organizations/{}/audit/anomalies/{}/suspend", organization_id, anomaly_id),
+            request_options=request_options,
+        )
+
+    async def get_privilege_alert_settings(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> PrivilegeAlertSettings:
+        """The dormant-admin and grant-spike alert settings, or the defaults."""
+        return await self._request(
+            "GET",
+            path("/v1/organizations/{}/audit/privilege-alert-settings", organization_id),
+            request_options=request_options,
+        )
+
+    async def update_privilege_alert_settings(
+        self,
+        organization_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **settings: Unpack[PrivilegeAlertSettingsUpdateParams],
+    ) -> PrivilegeAlertSettings:
+        """Replace the alert settings, every part in full; leaving the defaults needs privilege_alerts."""
+        return await self._request(
+            "PUT",
+            path("/v1/organizations/{}/audit/privilege-alert-settings", organization_id),
+            json=settings,
             request_options=request_options,
         )
 
