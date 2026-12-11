@@ -28,7 +28,7 @@
 | 📄 **Pagination** | `for` (or `async for`) walks every item across pages; whole lists come as `ListResult` with `truncated` |
 | 🔐 **Two credentials** | An API key, or a service principal's client ID and secret, exchanged for a cached, renewed token |
 | 🪝 **Webhooks** | Timestamped HMAC-SHA256 verification in constant time, two secrets during a rotation, a five-minute replay window, typed events |
-| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, a JWKS cache that rides out outages |
+| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, a JWKS cache that rides out outages; ML-DSA-65/87 (post-quantum) with `post_quantum=True` |
 | 🤝 **OAuth** | Client credentials (with `expires_in`), code exchange, refresh, token exchange, device and CIBA polling, introspection, revocation, a token guard |
 | 🪶 **Lean** | Three runtime dependencies: `httpx2`, `anyio` and `cryptography`. No pydantic, no JWT library |
 
@@ -371,10 +371,17 @@ claims["sub"], claims.get("organization_id"), claims.get("scope")
 
 | | |
 |:--|:--|
-| 🔏 **Algorithm** | ES256 only; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
+| 🔏 **Algorithm** | ES256, and ML-DSA-65 or ML-DSA-87 with `post_quantum=True`, each key only in its own algorithm; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
 | ✅ **Claims** | `iss` and `aud` must match; `exp`, `nbf` and `iat` are checked with 30 s of leeway (`leeway=`) |
 | 🗝️ **Keys** | cached for five minutes; a token naming an unknown `kid` refetches them at most every 30 s |
 | 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached; it is retried every 30 s |
+
+An application can have its tokens signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964), post-quantum
+algorithms, instead of ES256. Their keys are published apart, at the discovery document's `pq_jwks_uri`. Pass
+`post_quantum=True` to `TokenVerifier.from_discovery` (or to `TokenVerifier`) to read that key set; it then verifies
+ES256 and ML-DSA tokens alike. ML-DSA needs `cryptography` 48 or later on a build with ML-DSA (the published wheels
+of current releases have it); elsewhere an ML-DSA token is refused with `unsupported_algorithm`. ML-DSA tokens are
+about 4.4 KB (ML-DSA-65) or 6.2 KB (ML-DSA-87).
 
 A token verified offline stays valid until it expires, even if its session was revoked. Where revocation must take
 effect at once, introspect instead:

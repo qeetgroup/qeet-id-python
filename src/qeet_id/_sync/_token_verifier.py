@@ -8,7 +8,6 @@ from time import monotonic
 from typing import Any, Self
 
 import httpx2
-from cryptography.hazmat.primitives.asymmetric import ec
 
 from qeet_id._claims import AccessTokenClaims
 from qeet_id._config import normalize_base_url
@@ -16,9 +15,11 @@ from qeet_id._constants import DEFAULT_BASE_URL
 from qeet_id._errors import APIError, NetworkError, RequestTimeoutError, TokenVerificationError
 from qeet_id._jwt import (
     DEFAULT_LEEWAY,
+    JWKS,
     JWKS_CACHE_TTL,
     JWKS_REFRESH_COOLDOWN,
     JWKS_TIMEOUT,
+    VerificationKey,
     check_audiences,
     check_claims,
     parse_jwks,
@@ -33,8 +34,10 @@ __all__ = ["TokenVerifier"]
 class TokenVerifier:
     """Verifies Qeet ID access tokens locally, with no network call per token once the keys are cached.
 
-    Checks the ES256 signature against the issuer's keys, and ``iss``, ``aud``,
-    ``exp``, ``nbf`` and ``iat`` with ``leeway`` seconds of clock tolerance.
+    Checks the signature against the issuer's keys (ES256, or ML-DSA-65 or
+    ML-DSA-87 for an application that chose it, with ``post_quantum``), each
+    key in its own algorithm, and ``iss``, ``aud``, ``exp``, ``nbf`` and
+    ``iat`` with ``leeway`` seconds of clock tolerance.
     The keys are cached for five minutes; a token naming an unknown ``kid`` (a
     rotated-in key) refetches them at most every 30 seconds; if the issuer
     can't be reached, the keys in hand keep verifying. Create one per process
@@ -47,16 +50,31 @@ class TokenVerifier:
         issuer: The issuer tokens must carry in ``iss``: the ``issuer`` of the discovery document.
         audience: The audience ``aud`` must include: the platform audience, or your service's
             RFC 8707 resource identifier. Any one of a list will do. Required.
-        jwks_url: The JWKS document. Default ``{base_url}/.well-known/jwks.json``.
+        jwks_url: The JWKS document. Default ``{base_url}/.well-known/jwks.json``, or
+            ``{base_url}/.well-known/jwks-pq.json`` with ``post_quantum``.
         base_url: The API, used when ``jwks_url`` isn't given. Default ``https://api.id.qeet.in``.
         leeway: Seconds of clock difference allowed when checking ``exp``, ``nbf`` and ``iat``. Default 30.
         http_client: An ``httpx2.Client`` for the JWKS requests; one is opened per fetch otherwise.
+        post_quantum: Also verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (RFC 9964),
+            from the key set that holds the ML-DSA keys. Needs ``cryptography`` 48 or later with ML-DSA;
+            without it an ML-DSA token is refused with ``unsupported_algorithm``.
 
     Raises:
         ValueError: without an issuer or audience, or with a URL that isn't https.
     """
 
-    __slots__ = ("_http", "_keys", "_last_attempt", "_lock", "_refresh_at", "audiences", "issuer", "jwks_url", "leeway")
+    __slots__ = (
+        "_http",
+        "_keys",
+        "_last_attempt",
+        "_lock",
+        "_refresh_at",
+        "_unsupported",
+        "audiences",
+        "issuer",
+        "jwks_url",
+        "leeway",
+    )
 
     def __init__(
         self,
@@ -67,6 +85,7 @@ class TokenVerifier:
         base_url: str = DEFAULT_BASE_URL,
         leeway: float = DEFAULT_LEEWAY,
         http_client: httpx2.Client | None = None,
+        post_quantum: bool = False,
     ) -> None:
         if not isinstance(issuer, str) or not issuer:
             raise ValueError("issuer is required: the issuer the tokens carry in iss.")
@@ -78,10 +97,12 @@ class TokenVerifier:
         self.jwks_url = (
             normalize_base_url(jwks_url, name="jwks_url")
             if jwks_url is not None
-            else normalize_base_url(base_url) + "/.well-known/jwks.json"
+            else normalize_base_url(base_url)
+            + ("/.well-known/jwks-pq.json" if post_quantum else "/.well-known/jwks.json")
         )
         self._http = http_client
-        self._keys: dict[str, ec.EllipticCurvePublicKey] | None = None
+        self._keys: dict[str, VerificationKey] | None = None
+        self._unsupported: dict[str, str] = {}
         self._refresh_at = -inf
         self._last_attempt = -inf
         self._lock = Lock()
@@ -94,8 +115,11 @@ class TokenVerifier:
         base_url: str = DEFAULT_BASE_URL,
         leeway: float = DEFAULT_LEEWAY,
         http_client: httpx2.Client | None = None,
+        post_quantum: bool = False,
     ) -> Self:
-        """Build a verifier from ``{base_url}/.well-known/openid-configuration``: its ``issuer`` and ``jwks_uri``.
+        """Build a verifier from ``{base_url}/.well-known/openid-configuration``.
+
+        It takes the document's ``issuer`` and ``jwks_uri`` (``pq_jwks_uri`` with ``post_quantum``).
 
         One network call; reuse the verifier.
 
@@ -109,6 +133,9 @@ class TokenVerifier:
         document = _json(response)
         issuer = document.get("issuer") if isinstance(document, dict) else None
         jwks_uri = document.get("jwks_uri") if isinstance(document, dict) else None
+        pq_jwks_uri = document.get("pq_jwks_uri") if isinstance(document, dict) else None
+        if post_quantum and isinstance(pq_jwks_uri, str):
+            jwks_uri = pq_jwks_uri
         if response.status_code != 200 or not isinstance(issuer, str) or not isinstance(jwks_uri, str):
             raise APIError(
                 "The discovery document could not be read.",
@@ -116,7 +143,14 @@ class TokenVerifier:
                 code="invalid_response" if response.status_code == 200 else f"http_{response.status_code}",
                 headers=response.headers,
             )
-        return cls(issuer=issuer, audience=audience, jwks_url=jwks_uri, leeway=leeway, http_client=http_client)
+        return cls(
+            issuer=issuer,
+            audience=audience,
+            jwks_url=jwks_uri,
+            leeway=leeway,
+            http_client=http_client,
+            post_quantum=post_quantum,
+        )
 
     def verify(self, token: str) -> AccessTokenClaims:
         """Verify ``token`` and return its claims.
@@ -134,7 +168,7 @@ class TokenVerifier:
             parsed.payload, issuer=self.issuer, audiences=self.audiences, leeway=self.leeway, now=time.time()
         )
 
-    def _key(self, kid: str) -> ec.EllipticCurvePublicKey:
+    def _key(self, kid: str) -> VerificationKey:
         if monotonic() >= self._refresh_at:
             self._refresh(unknown_kid=False)
         if self._keys is not None and kid in self._keys:
@@ -144,6 +178,11 @@ class TokenVerifier:
         if self._keys is None:
             raise TokenVerificationError("jwks_unavailable", "The issuer's signing keys could not be fetched.")
         if kid not in self._keys:
+            if kid in self._unsupported:
+                raise TokenVerificationError(
+                    "unsupported_algorithm",
+                    f"This runtime can't verify {self._unsupported[kid]} (cryptography 48 or later with ML-DSA can).",
+                )
             raise TokenVerificationError("unknown_key", "The token's signing key is not among the issuer's keys.")
         return self._keys[kid]
 
@@ -165,10 +204,10 @@ class TokenVerifier:
                 if self._keys is None or unknown_kid:
                     raise
                 return
-            self._keys = keys
+            self._keys, self._unsupported = keys.keys, keys.unsupported
             self._refresh_at = now + JWKS_CACHE_TTL
 
-    def _fetch(self) -> dict[str, ec.EllipticCurvePublicKey]:
+    def _fetch(self) -> JWKS:
         try:
             response = _get(self.jwks_url, self._http)
         except NetworkError as exc:
