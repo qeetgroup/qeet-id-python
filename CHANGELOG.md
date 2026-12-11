@@ -6,6 +6,14 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Dormant-admin and grant-spike alerts: `audit_logs.anomalies.get_privilege_alert_settings` and
+  `update_privilege_alert_settings` (`PrivilegeAlertSettings`, `PrivilegeAlertSettingsUpdateParams`), and
+  `audit_logs.anomalies.suspend`, which suspends the account an anomaly is about and resolves it
+  (`AnomalySuspension`). `AuditAnomaly` gains `details` and `resolution`, and the reasons `dormant_admin`,
+  `admin_reactivated` and `grant_spike`.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

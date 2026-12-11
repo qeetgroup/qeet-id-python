@@ -15,6 +15,7 @@ __all__ = [
     "AnalyticsRangeDay",
     "AnalyticsTrendPoint",
     "AnalyticsWeek",
+    "AnomalySuspension",
     "AuditAnomaly",
     "AuditAnomalySettings",
     "AuditAnomalySettingsUpdateParams",
@@ -27,6 +28,7 @@ __all__ = [
     "BuiltInRateLimit",
     "CheckoutParams",
     "CheckoutResult",
+    "DormantAdminAlertSettings",
     "EmailLocalizedContent",
     "EmailTemplate",
     "EmailTemplateContent",
@@ -35,6 +37,7 @@ __all__ = [
     "Entitlements",
     "ErasureRequest",
     "ExportRequest",
+    "GrantSpikeAlertSettings",
     "Invoice",
     "LogSink",
     "LogSinkCreateParams",
@@ -42,6 +45,9 @@ __all__ = [
     "LogSinkType",
     "OrganizationRateLimits",
     "PaymentMethod",
+    "PrivilegeAlertRecipients",
+    "PrivilegeAlertSettings",
+    "PrivilegeAlertSettingsUpdateParams",
     "RateLimitBucket",
     "RateLimitBuckets",
     "RateLimitsUpdateParams",
@@ -132,7 +138,10 @@ class AuditAnomaly(TypedDict):
     actor_user_id: str | None
     actor_email: NotRequired[str | None]
     score: float
-    reasons: list[Literal["new_action_type", "unusual_hour", "new_ip"] | str]
+    reasons: list[
+        Literal["new_action_type", "unusual_hour", "new_ip", "dormant_admin", "admin_reactivated", "grant_spike"] | str
+    ]
+    """The scoring signals, or one detector: an unused administrator, its return, or a grant spike."""
     status: Literal["open", "resolved"] | str
     resolved_at: str | None
     resolved_by: str | None
@@ -141,6 +150,60 @@ class AuditAnomaly(TypedDict):
     ip: NotRequired[str | None]
     event_at: NotRequired[str]
     created_at: str
+    details: NotRequired[dict[str, Any]]
+    """A detector's evidence, also on its audit event: counts, thresholds, sign-ins and event ids."""
+    resolution: NotRequired[Literal["reviewed", "suspended"] | str]
+    """How it was resolved; absent while open."""
+
+
+class AnomalySuspension(TypedDict):
+    """The result of suspending the account an anomaly is about."""
+
+    user_id: str
+    suspended: bool
+    """False when the account already was suspended."""
+    resolution: Literal["suspended"] | str
+
+
+class DormantAdminAlertSettings(TypedDict):
+    """Alerts on an administrator unused for ``days`` (14 to 365, 60 by default), and on its return."""
+
+    enabled: bool
+    days: int
+
+
+class GrantSpikeAlertSettings(TypedDict):
+    """Alerts on unusually many grants in an hour, never fewer than ``min_grants`` (3 to 1000, 10 by default)."""
+
+    enabled: bool
+    min_grants: int
+
+
+class PrivilegeAlertRecipients(TypedDict):
+    """Who the alerts are emailed to; the account an alert is about never is."""
+
+    owners: bool
+    user_ids: list[str]
+    """Up to 20 active members, by id."""
+    emails: list[str]
+    """Up to 5 other bare addresses."""
+
+
+class PrivilegeAlertSettingsUpdateParams(TypedDict):
+    """The dormant-admin and grant-spike alert settings. An update replaces every part, so each is required."""
+
+    dormant_admins: DormantAdminAlertSettings
+    grant_spikes: GrantSpikeAlertSettings
+    recipients: PrivilegeAlertRecipients
+
+
+class PrivilegeAlertSettings(TypedDict):
+    organization_id: str
+    dormant_admins: DormantAdminAlertSettings
+    grant_spikes: GrantSpikeAlertSettings
+    recipients: PrivilegeAlertRecipients
+    updated_at: NotRequired[str]
+    """When they were last saved; absent for the defaults."""
 
 
 class AuditAnomalySummary(TypedDict):
