@@ -329,6 +329,16 @@ class AuthPolicy(AuthPolicyUpdateParams, total=False):
     """Read-only: the platform defaults and bounds of the lockout settings."""
 
 
+class PhoneSignInSettings(TypedDict):
+    """Sign-in by a code sent by SMS or WhatsApp. Off, SMS and ``IN`` until the organization saves its own."""
+
+    enabled: bool
+    sms: bool
+    whatsapp: bool
+    countries: list[str]
+    """ISO 3166-1 alpha-2 codes whose numbers may sign in; stored upper-case and sorted."""
+
+
 class AuthPolicyUsageMethod(TypedDict):
     people: int
     only: int
