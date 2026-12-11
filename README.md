@@ -118,19 +118,24 @@ each token once) and reuses the access token until shortly before it expires.
 ```python
 from qeet_id import QeetID
 from qeet_id.workload import (
-    azure_managed_identity_token, github_actions_identity_token, google_identity_token,
-    identity_token_from_env, identity_token_from_file,
+    azure_managed_identity_token,
+    github_actions_identity_token,
+    google_identity_token,
+    identity_token_from_env,
+    identity_token_from_file,
 )
 
-client = QeetID(trust_source_id=trust_source_id,
-                identity_token=github_actions_identity_token("https://id.qeet.in"))  # permissions: id-token: write
+client = QeetID(
+    trust_source_id=trust_source_id, identity_token=github_actions_identity_token("https://id.qeet.in")
+)  # permissions: id-token: write
 
-identity_token_from_env("QEET_ID_TOKEN")                      # GitLab CI: id_tokens: {QEET_ID_TOKEN: {aud: ...}}
-identity_token_from_file("/var/run/secrets/qeet-id/token")    # Kubernetes projected service account token
-google_identity_token("https://id.qeet.in")                   # Google Cloud metadata server
-azure_managed_identity_token("api://<app-id>")                # Azure managed identity (IMDS or App Service)
+identity_token_from_env("QEET_ID_TOKEN")  # GitLab CI: id_tokens: {QEET_ID_TOKEN: {aud: ...}}
+identity_token_from_file("/var/run/secrets/qeet-id/token")  # Kubernetes projected service account token
+google_identity_token("https://id.qeet.in")  # Google Cloud metadata server
+azure_managed_identity_token("api://<app-id>")  # Azure managed identity (IMDS or App Service)
 lambda: boto3.client("sts", region_name=region).get_web_identity_token(  # AWS outbound identity federation
-    Audience=["https://id.qeet.in"], SigningAlgorithm="ES384")["WebIdentityToken"]
+    Audience=["https://id.qeet.in"], SigningAlgorithm="ES384"
+)["WebIdentityToken"]
 
 client = QeetID(trust_source_id=os.environ["QEET_ID_TRUST_SOURCE_ID"])  # the token from QEET_ID_IDENTITY_TOKEN_FILE
 ```
