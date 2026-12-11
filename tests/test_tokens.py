@@ -9,10 +9,11 @@ import anyio
 import httpx2
 import pytest
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from qeet_id import APIError, NetworkError, TokenVerificationError
+from qeet_id import _jwt as jwt_module
 from qeet_id._async import _token_verifier as async_module
 from qeet_id._sync import _token_verifier as sync_module
 from qeet_id.tokens import AsyncTokenVerifier, TokenVerifier
@@ -355,3 +356,109 @@ async def test_without_a_client_each_fetch_opens_its_own(monkeypatch: pytest.Mon
     assert v.jwks_url == "http://localhost:4001/.well-known/jwks.json"
     await run(v.verify(token()))
     assert jwks.fetches == 1
+
+
+# ML-DSA (FIPS 204, RFC 9964): the tokens of applications that chose ML-DSA-65 or ML-DSA-87.
+
+PQ_KEYS: dict[str, Any] = {
+    "ML-DSA-65": mldsa.MLDSA65PrivateKey.generate(),
+    "ML-DSA-87": mldsa.MLDSA87PrivateKey.generate(),
+}
+
+
+def akp(alg: str, kid: str, key: Any = None, **extra: Any) -> dict[str, Any]:
+    """An ML-DSA public key as jwks-pq.json publishes it (kty AKP)."""
+    public = (key or PQ_KEYS[alg]).public_key().public_bytes_raw()
+    return {"kty": "AKP", "alg": alg, "pub": b64(public), "use": "sig", "kid": kid, **extra}
+
+
+def pq_token(
+    alg: str, payload: dict[str, Any] | None = None, *, key: Any = None, kid: str = "pq", header_alg: str | None = None
+) -> str:
+    head = {"alg": header_alg or alg, "typ": "JWT", "kid": kid}
+    signing_input = f"{b64(json.dumps(head).encode())}.{b64(json.dumps(payload or claims()).encode())}"
+    return f"{signing_input}.{b64((key or PQ_KEYS[alg]).sign(signing_input.encode()))}"
+
+
+@pytest.mark.parametrize("alg", ["ML-DSA-65", "ML-DSA-87"])
+async def test_an_ml_dsa_token_verifies(kind: Kind, clock: Clock, alg: str) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"), akp(alg, "pq"))
+    v = verifier(kind, jwks, post_quantum=True)
+    assert v.jwks_url == "https://api.id.qeet.in/.well-known/jwks-pq.json"
+    assert await run(v.verify(pq_token(alg))) == claims()
+    assert await run(v.verify(token())) == claims()
+
+
+async def test_each_key_verifies_only_its_own_algorithm(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq65"), akp("ML-DSA-87", "pq87"))
+    v = verifier(kind, jwks, post_quantum=True)
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="pq87"))) == "unsupported_algorithm"
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="k1"))) == "unsupported_algorithm"
+    assert await code_of(lambda: v.verify(token(kid="pq65"))) == "unsupported_algorithm"
+
+
+async def test_forged_ml_dsa_tokens_are_refused(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(akp("ML-DSA-65", "pq"))
+    v = verifier(kind, jwks, post_quantum=True)
+    forger = mldsa.MLDSA65PrivateKey.generate()
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", key=forger))) == "invalid_signature"
+    head, _, sig = pq_token("ML-DSA-65").split(".")
+    tampered = f"{head}.{b64(json.dumps(claims(sub='admin')).encode())}.{sig}"
+    assert await code_of(lambda: v.verify(tampered)) == "invalid_signature"
+    assert (
+        await code_of(lambda: v.verify(f"{head}.{b64(json.dumps(claims()).encode())}.{sig[:100]}"))
+        == "invalid_signature"
+    )
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", header_alg="ML-DSA-44"))) == "unsupported_algorithm"
+
+
+async def test_unusable_akp_keys_are_skipped(kind: Kind, clock: Clock) -> None:
+    good = akp("ML-DSA-65", "pq")
+    jwks = JWKS(
+        {k: v for k, v in good.items() if k != "alg"} | {"kid": "no-alg"},
+        {**good, "kid": "pq44", "alg": "ML-DSA-44"},
+        {**good, "kid": "wrong-size", "alg": "ML-DSA-87"},
+        {**good, "kid": "bad-b64", "pub": "!!"},
+        {**good, "kid": "enc", "use": "enc"},
+        good,
+    )
+    v = verifier(kind, jwks, post_quantum=True)
+    await run(v.verify(pq_token("ML-DSA-65")))
+    clock.now += 31
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="no-alg"))) == "unknown_key"
+    clock.now += 31
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87", kid="wrong-size"))) == "unknown_key"
+
+
+async def test_a_runtime_without_ml_dsa_says_so(kind: Kind, clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jwt_module, "_mldsa", None)
+    jwks = JWKS(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    v = verifier(kind, jwks, post_quantum=True)
+    assert await run(v.verify(token())) == claims()
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unsupported_algorithm"
+
+
+async def test_from_discovery_reads_pq_jwks_uri(kind: Kind, clock: Clock) -> None:
+    document = {
+        "issuer": ISSUER,
+        "jwks_uri": "https://api.id.qeet.in/keys/jwks.json",
+        "pq_jwks_uri": "https://api.id.qeet.in/keys/jwks-pq.json",
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx2.Response(200, json=document)
+        assert request.url.path == "/keys/jwks-pq.json"
+        return httpx2.Response(200, json={"keys": [akp("ML-DSA-87", "pq")]})
+
+    transport = httpx2.MockTransport(handler)
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier.from_discovery(
+            audience=AUDIENCE, http_client=httpx2.Client(transport=transport), post_quantum=True
+        )
+    else:
+        v = await AsyncTokenVerifier.from_discovery(
+            audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport), post_quantum=True
+        )
+    assert v.jwks_url == "https://api.id.qeet.in/keys/jwks-pq.json"
+    assert await run(v.verify(pq_token("ML-DSA-87"))) == claims()

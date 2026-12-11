@@ -6,6 +6,13 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- **ML-DSA tokens (post-quantum).** `TokenVerifier` and `AsyncTokenVerifier` (and their `from_discovery`) take
+  `post_quantum=True` to verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964),
+  from the key set at `pq_jwks_uri` (`/.well-known/jwks-pq.json`). Each key verifies only its own algorithm.
+  Needs `cryptography` 48 or later with ML-DSA; elsewhere an ML-DSA token is refused with `unsupported_algorithm`.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

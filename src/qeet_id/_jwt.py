@@ -1,4 +1,8 @@
-"""ES256 JWT verification shared by both token verifiers: parsing, keys, signature and claims (ADR-0006)."""
+"""JWT verification shared by both token verifiers: parsing, keys, signature and claims (ADR-0006).
+
+ES256, and ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964) for the applications that chose them. Each key
+verifies only its own algorithm.
+"""
 
 import base64
 import binascii
@@ -8,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -16,12 +20,22 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 from qeet_id._claims import AccessTokenClaims
 from qeet_id._errors import TokenVerificationError
 
+_mldsa: Any
+try:  # cryptography 48 or later, on a backend with ML-DSA
+    from cryptography.hazmat.primitives.asymmetric import mldsa as _mldsa_module
+
+    _mldsa = _mldsa_module
+except ImportError:  # pragma: no cover - older cryptography releases
+    _mldsa = None
+
 __all__ = [
     "DEFAULT_LEEWAY",
+    "JWKS",
     "JWKS_CACHE_TTL",
     "JWKS_REFRESH_COOLDOWN",
     "JWKS_TIMEOUT",
     "ParsedToken",
+    "VerificationKey",
     "check_audiences",
     "check_claims",
     "parse_jwks",
@@ -38,6 +52,9 @@ JWKS_REFRESH_COOLDOWN: Final = 30.0
 JWKS_TIMEOUT: Final = 10.0
 """Seconds a JWKS or discovery request may take."""
 MAX_TOKEN_LENGTH: Final = 16 * 1024
+SIGNATURE_BYTES: Final = {"ES256": 64, "ML-DSA-65": 3309, "ML-DSA-87": 4627}
+"""Each accepted algorithm, and the length of its signature in bytes."""
+ML_DSA_ALGORITHMS: Final = frozenset({"ML-DSA-65", "ML-DSA-87"})
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_-]*$")
 
@@ -46,6 +63,7 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9_-]*$")
 class ParsedToken:
     """A compact JWS whose header passed the checks. Internal."""
 
+    alg: str
     kid: str
     signing_input: bytes
     signature: bytes
@@ -76,7 +94,7 @@ def _json_object(raw: bytes) -> dict[str, Any]:
 
 
 def parse_token(token: object) -> ParsedToken:
-    """Split and check a compact JWS: ES256 only, a ``kid``, no ``crit``.
+    """Split and check a compact JWS: ES256, ML-DSA-65 or ML-DSA-87, a ``kid``, no ``crit``.
 
     Raises:
         TokenVerificationError: ``malformed_token``, ``unsupported_algorithm`` or ``unknown_key``.
@@ -88,17 +106,21 @@ def parse_token(token: object) -> ParsedToken:
         raise _malformed()
     header_part, payload_part, signature_part = parts
     header = _json_object(_b64url(header_part))
-    if header.get("alg") != "ES256":
-        raise TokenVerificationError("unsupported_algorithm", "Only ES256 tokens are accepted.")
+    alg = header.get("alg")
+    if not isinstance(alg, str) or alg not in SIGNATURE_BYTES:
+        raise TokenVerificationError(
+            "unsupported_algorithm", "Only ES256, ML-DSA-65 and ML-DSA-87 tokens are accepted."
+        )
     if "crit" in header:
         raise _malformed("The token has critical header parameters this verifier doesn't understand.")
     kid = header.get("kid")
     if not isinstance(kid, str) or not kid:
         raise TokenVerificationError("unknown_key", "The token names no signing key (kid).")
     signature = _b64url(signature_part)
-    if len(signature) != 64:
-        raise TokenVerificationError("invalid_signature", "The token's signature is not an ES256 signature.")
+    if len(signature) != SIGNATURE_BYTES[alg]:
+        raise TokenVerificationError("invalid_signature", f"The token's signature is not an {alg} signature.")
     return ParsedToken(
+        alg=alg,
         kid=kid,
         signing_input=f"{header_part}.{payload_part}".encode("ascii"),
         signature=signature,
@@ -106,16 +128,41 @@ def parse_token(token: object) -> ParsedToken:
     )
 
 
-def verify_signature(key: ec.EllipticCurvePublicKey, token: ParsedToken) -> None:
-    """Check the ES256 signature (raw ``r || s``, RFC 7518 §3.4) with ``key``.
+@dataclass(frozen=True, slots=True)
+class VerificationKey:
+    """A published signing key and the one algorithm it verifies. Internal."""
+
+    alg: str
+    key: Any
+
+
+@dataclass(frozen=True, slots=True)
+class JWKS:
+    """The usable keys of a JWKS document by ``kid``, and the ML-DSA ones this runtime can't use. Internal."""
+
+    keys: dict[str, VerificationKey]
+    unsupported: dict[str, str]
+
+
+def verify_signature(key: VerificationKey, token: ParsedToken) -> None:
+    """Check the token's signature with ``key``, in the key's own algorithm.
+
+    ES256 is a raw ``r || s`` signature (RFC 7518 §3.4); ML-DSA is pure ML-DSA with the empty context
+    (RFC 9964).
 
     Raises:
-        TokenVerificationError: ``invalid_signature``.
+        TokenVerificationError: ``unsupported_algorithm`` (the token's ``alg`` isn't its key's) or
+            ``invalid_signature``.
     """
-    r = int.from_bytes(token.signature[:32], "big")
-    s = int.from_bytes(token.signature[32:], "big")
+    if key.alg != token.alg:
+        raise TokenVerificationError("unsupported_algorithm", "The token isn't signed with its key's algorithm.")
     try:
-        key.verify(encode_dss_signature(r, s), token.signing_input, ec.ECDSA(hashes.SHA256()))
+        if token.alg == "ES256":
+            r = int.from_bytes(token.signature[:32], "big")
+            s = int.from_bytes(token.signature[32:], "big")
+            key.key.verify(encode_dss_signature(r, s), token.signing_input, ec.ECDSA(hashes.SHA256()))
+        else:
+            key.key.verify(token.signature, token.signing_input)
     except InvalidSignature:
         raise TokenVerificationError("invalid_signature", "The token's signature is not valid.") from None
 
@@ -170,12 +217,47 @@ def check_audiences(audience: str | Sequence[str]) -> tuple[str, ...]:
     return audiences
 
 
-def parse_jwks(document: object) -> dict[str, ec.EllipticCurvePublicKey]:
-    """The P-256 signing keys of a JWKS document, by ``kid``. Keys that aren't usable are skipped."""
-    keys: dict[str, ec.EllipticCurvePublicKey] = {}
+def _mldsa_key(alg: str, pub: str) -> Any:
+    """An ML-DSA public key from its RFC 9964 ``pub``; ``None`` when this runtime has no ML-DSA."""
+    if _mldsa is None:  # pragma: no cover - older cryptography releases
+        return None
+    raw = _b64url(pub)
+    cls = _mldsa.MLDSA65PublicKey if alg == "ML-DSA-65" else _mldsa.MLDSA87PublicKey
+    try:
+        return cls.from_public_bytes(raw)
+    except UnsupportedAlgorithm:  # pragma: no cover - a backend built without ML-DSA
+        return None
+
+
+def parse_jwks(document: object) -> JWKS:
+    """The signing keys of a JWKS document, by ``kid``. Keys that aren't usable are skipped.
+
+    P-256 keys verify ES256, and AKP keys (RFC 9964) the ML-DSA algorithm each names.
+    """
+    keys: dict[str, VerificationKey] = {}
+    unsupported: dict[str, str] = {}
     entries = document.get("keys") if isinstance(document, Mapping) else None
     for jwk in entries if isinstance(entries, list) else []:
-        if not isinstance(jwk, Mapping) or jwk.get("kty") != "EC" or jwk.get("crv") != "P-256":
+        if not isinstance(jwk, Mapping) or jwk.get("use", "sig") != "sig":
+            continue
+        kid, alg, pub = jwk.get("kid"), jwk.get("alg"), jwk.get("pub")
+        if (
+            jwk.get("kty") == "AKP"
+            and isinstance(kid, str)
+            and kid
+            and alg in ML_DSA_ALGORITHMS
+            and isinstance(pub, str)
+        ):
+            try:
+                pq_key = _mldsa_key(cast("str", alg), pub)
+            except (TokenVerificationError, ValueError):
+                continue  # a malformed key is skipped; the others still verify
+            if pq_key is None:  # pragma: no cover - older cryptography releases
+                unsupported[kid] = cast("str", alg)
+            else:
+                keys[kid] = VerificationKey(alg=cast("str", alg), key=pq_key)
+            continue
+        if jwk.get("kty") != "EC" or jwk.get("crv") != "P-256":
             continue
         kid, x, y = jwk.get("kid"), jwk.get("x"), jwk.get("y")
         if not (isinstance(kid, str) and kid and isinstance(x, str) and isinstance(y, str)):
@@ -189,7 +271,7 @@ def parse_jwks(document: object) -> dict[str, ec.EllipticCurvePublicKey]:
             numbers = ec.EllipticCurvePublicNumbers(
                 int.from_bytes(x_bytes, "big"), int.from_bytes(y_bytes, "big"), ec.SECP256R1()
             )
-            keys[kid] = numbers.public_key()
+            keys[kid] = VerificationKey(alg="ES256", key=numbers.public_key())
         except (TokenVerificationError, ValueError):
             continue  # a malformed key is skipped; the others still verify
-    return keys
+    return JWKS(keys=keys, unsupported=unsupported)

@@ -32,7 +32,7 @@
 | Concern | Path |
 | --- | --- |
 | **Webhook verification and event catalogue** | `src/qeet_id/webhooks.py` |
-| **JWT parsing, ES256, claims, JWKS parsing** | `src/qeet_id/_jwt.py` |
+| **JWT parsing, ES256 and ML-DSA, claims, JWKS parsing** | `src/qeet_id/_jwt.py` |
 | **JWKS cache and refresh** | `src/qeet_id/_async/_token_verifier.py` |
 | OAuth grants, introspection, `TokenGuard` | `src/qeet_id/_async/resources/oauth.py` |
 
