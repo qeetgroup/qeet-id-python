@@ -1,7 +1,7 @@
 """JWT verification shared by both token verifiers: parsing, keys, signature and claims (ADR-0006).
 
-ES256, and ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964) for the applications that chose them. Each key
-verifies only its own algorithm.
+ES256, and with ``post_quantum`` ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964) for the applications that chose
+them. Each key verifies only its own algorithm.
 """
 
 import base64
@@ -30,12 +30,16 @@ except ImportError:  # pragma: no cover - older cryptography releases
 
 __all__ = [
     "DEFAULT_LEEWAY",
+    "ES256_ONLY",
     "JWKS",
     "JWKS_CACHE_TTL",
+    "JWKS_MAX_AGE",
     "JWKS_REFRESH_COOLDOWN",
     "JWKS_TIMEOUT",
+    "WITH_ML_DSA",
     "ParsedToken",
     "VerificationKey",
+    "cache_ttl",
     "check_audiences",
     "check_claims",
     "parse_jwks",
@@ -46,17 +50,25 @@ __all__ = [
 DEFAULT_LEEWAY: Final = 30.0
 """Seconds of clock difference allowed when checking ``exp``, ``nbf`` and ``iat``."""
 JWKS_CACHE_TTL: Final = 300.0
-"""How long fetched keys are used before they are fetched again."""
+"""How long fetched keys are used before they are fetched again, when the key set sends no ``max-age``."""
+JWKS_MAX_AGE: Final = 3600.0
+"""Keys fetched longer ago than this are never used, even while the issuer can't be reached."""
 JWKS_REFRESH_COOLDOWN: Final = 30.0
 """An unknown ``kid`` (or an outage) refetches the keys at most this often."""
 JWKS_TIMEOUT: Final = 10.0
 """Seconds a JWKS or discovery request may take."""
 MAX_TOKEN_LENGTH: Final = 16 * 1024
 SIGNATURE_BYTES: Final = {"ES256": 64, "ML-DSA-65": 3309, "ML-DSA-87": 4627}
-"""Each accepted algorithm, and the length of its signature in bytes."""
+"""Each algorithm a verifier can accept, and the length of its signature in bytes."""
 ML_DSA_ALGORITHMS: Final = frozenset({"ML-DSA-65", "ML-DSA-87"})
+ES256_ONLY: Final = frozenset({"ES256"})
+"""The algorithms a verifier accepts by default."""
+WITH_ML_DSA: Final = ES256_ONLY | ML_DSA_ALGORITHMS
+"""The algorithms a verifier accepts with ``post_quantum``."""
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_-]*$")
+_MAX_AGE = re.compile(r'(?:^|,)\s*max-age\s*=\s*"?(\d+)"?\s*(?:,|$)', re.IGNORECASE)
+_NO_STORE = re.compile(r"(?:^|,)\s*no-(?:store|cache)\s*(?:,|$)", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +105,8 @@ def _json_object(raw: bytes) -> dict[str, Any]:
     return value
 
 
-def parse_token(token: object) -> ParsedToken:
-    """Split and check a compact JWS: ES256, ML-DSA-65 or ML-DSA-87, a ``kid``, no ``crit``.
+def parse_token(token: object, algorithms: frozenset[str] = ES256_ONLY) -> ParsedToken:
+    """Split and check a compact JWS: an ``alg`` in ``algorithms``, a ``kid``, no ``crit``.
 
     Raises:
         TokenVerificationError: ``malformed_token``, ``unsupported_algorithm`` or ``unknown_key``.
@@ -107,10 +119,9 @@ def parse_token(token: object) -> ParsedToken:
     header_part, payload_part, signature_part = parts
     header = _json_object(_b64url(header_part))
     alg = header.get("alg")
-    if not isinstance(alg, str) or alg not in SIGNATURE_BYTES:
-        raise TokenVerificationError(
-            "unsupported_algorithm", "Only ES256, ML-DSA-65 and ML-DSA-87 tokens are accepted."
-        )
+    if not isinstance(alg, str) or alg not in algorithms or alg not in SIGNATURE_BYTES:
+        accepted = ", ".join(sorted(algorithms & SIGNATURE_BYTES.keys()))
+        raise TokenVerificationError("unsupported_algorithm", f"Only {accepted} tokens are accepted.")
     if "crit" in header:
         raise _malformed("The token has critical header parameters this verifier doesn't understand.")
     kid = header.get("kid")
@@ -217,20 +228,33 @@ def check_audiences(audience: str | Sequence[str]) -> tuple[str, ...]:
     return audiences
 
 
+def cache_ttl(cache_control: str | None) -> float:
+    """How long a key set may be cached: its ``Cache-Control`` ``max-age``, from 30 seconds to an hour.
+
+    ``no-store`` and ``no-cache`` count as 0, so 30 seconds; five minutes when it sends none.
+    """
+    if _NO_STORE.search(cache_control or ""):
+        return JWKS_REFRESH_COOLDOWN
+    match = _MAX_AGE.search(cache_control or "")
+    if match is None:
+        return JWKS_CACHE_TTL
+    return min(max(float(match.group(1)), JWKS_REFRESH_COOLDOWN), JWKS_MAX_AGE)
+
+
 def _mldsa_key(alg: str, pub: str) -> Any:
     """An ML-DSA public key from its RFC 9964 ``pub``; ``None`` when this runtime has no ML-DSA."""
-    if _mldsa is None:  # pragma: no cover - older cryptography releases
+    if _mldsa is None:
         return None
     raw = _b64url(pub)
     cls = _mldsa.MLDSA65PublicKey if alg == "ML-DSA-65" else _mldsa.MLDSA87PublicKey
     try:
         return cls.from_public_bytes(raw)
-    except UnsupportedAlgorithm:  # pragma: no cover - a backend built without ML-DSA
+    except UnsupportedAlgorithm:
         return None
 
 
-def parse_jwks(document: object) -> JWKS:
-    """The signing keys of a JWKS document, by ``kid``. Keys that aren't usable are skipped.
+def parse_jwks(document: object, algorithms: frozenset[str] = ES256_ONLY) -> JWKS:
+    """The signing keys of a JWKS document, by ``kid``, for ``algorithms``. Other keys are skipped.
 
     P-256 keys verify ES256, and AKP keys (RFC 9964) the ML-DSA algorithm each names.
     """
@@ -241,28 +265,24 @@ def parse_jwks(document: object) -> JWKS:
         if not isinstance(jwk, Mapping) or jwk.get("use", "sig") != "sig":
             continue
         kid, alg, pub = jwk.get("kid"), jwk.get("alg"), jwk.get("pub")
-        if (
-            jwk.get("kty") == "AKP"
-            and isinstance(kid, str)
-            and kid
-            and alg in ML_DSA_ALGORITHMS
-            and isinstance(pub, str)
-        ):
+        if jwk.get("kty") == "AKP":
+            if not (isinstance(kid, str) and kid and alg in ML_DSA_ALGORITHMS & algorithms and isinstance(pub, str)):
+                continue
             try:
                 pq_key = _mldsa_key(cast("str", alg), pub)
             except (TokenVerificationError, ValueError):
                 continue  # a malformed key is skipped; the others still verify
-            if pq_key is None:  # pragma: no cover - older cryptography releases
+            if pq_key is None:
                 unsupported[kid] = cast("str", alg)
             else:
                 keys[kid] = VerificationKey(alg=cast("str", alg), key=pq_key)
             continue
-        if jwk.get("kty") != "EC" or jwk.get("crv") != "P-256":
+        if jwk.get("kty") != "EC" or jwk.get("crv") != "P-256" or "ES256" not in algorithms:
             continue
-        kid, x, y = jwk.get("kid"), jwk.get("x"), jwk.get("y")
+        x, y = jwk.get("x"), jwk.get("y")
         if not (isinstance(kid, str) and kid and isinstance(x, str) and isinstance(y, str)):
             continue
-        if jwk.get("use", "sig") != "sig" or jwk.get("alg", "ES256") != "ES256":
+        if jwk.get("alg", "ES256") != "ES256":
             continue
         try:
             x_bytes, y_bytes = _b64url(x), _b64url(y)

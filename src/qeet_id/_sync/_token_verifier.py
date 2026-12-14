@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from math import inf
 from time import monotonic
 from typing import Any, Self
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -15,11 +16,13 @@ from qeet_id._constants import DEFAULT_BASE_URL
 from qeet_id._errors import APIError, NetworkError, RequestTimeoutError, TokenVerificationError
 from qeet_id._jwt import (
     DEFAULT_LEEWAY,
-    JWKS,
-    JWKS_CACHE_TTL,
+    ES256_ONLY,
+    JWKS_MAX_AGE,
     JWKS_REFRESH_COOLDOWN,
     JWKS_TIMEOUT,
+    WITH_ML_DSA,
     VerificationKey,
+    cache_ttl,
     check_audiences,
     check_claims,
     parse_jwks,
@@ -38,10 +41,11 @@ class TokenVerifier:
     ML-DSA-87 for an application that chose it, with ``post_quantum``), each
     key in its own algorithm, and ``iss``, ``aud``, ``exp``, ``nbf`` and
     ``iat`` with ``leeway`` seconds of clock tolerance.
-    The keys are cached for five minutes; a token naming an unknown ``kid`` (a
+    The keys are cached for the key set's ``Cache-Control`` ``max-age``, at most
+    an hour (five minutes without one); a token naming an unknown ``kid`` (a
     rotated-in key) refetches them at most every 30 seconds; if the issuer
-    can't be reached, the keys in hand keep verifying. Create one per process
-    and share it::
+    can't be reached, the keys in hand keep verifying for up to an hour after
+    they were fetched. Create one per process and share it::
 
         verifier = TokenVerifier.from_discovery(audience="https://api.brightleaffoods.in")
         claims = verifier.verify(bearer_token)
@@ -50,20 +54,26 @@ class TokenVerifier:
         issuer: The issuer tokens must carry in ``iss``: the ``issuer`` of the discovery document.
         audience: The audience ``aud`` must include: the platform audience, or your service's
             RFC 8707 resource identifier. Any one of a list will do. Required.
-        jwks_url: The JWKS document. Default ``{base_url}/.well-known/jwks.json``, or
-            ``{base_url}/.well-known/jwks-pq.json`` with ``post_quantum``.
+        jwks_url: The JWKS document. Default ``{base_url}/.well-known/jwks.json``. With ``post_quantum`` and
+            no ``jwks_url``, the key set is the one the issuer's discovery document names at each refresh.
         base_url: The API, used when ``jwks_url`` isn't given. Default ``https://api.id.qeet.in``.
         leeway: Seconds of clock difference allowed when checking ``exp``, ``nbf`` and ``iat``. Default 30.
         http_client: An ``httpx2.Client`` for the JWKS requests; one is opened per fetch otherwise.
-        post_quantum: Also verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (RFC 9964),
-            from the key set that holds the ML-DSA keys. Needs ``cryptography`` 48 or later with ML-DSA;
-            without it an ML-DSA token is refused with ``unsupported_algorithm``.
+        post_quantum: Also verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (RFC 9964).
+            Each key refresh reads ``{base_url}/.well-known/openid-configuration``, which must name ``issuer``,
+            and fetches its ``pq_jwks_uri`` (every key, the ML-DSA ones included; https, on ``jwks_uri``'s
+            origin), or its ``jwks_uri`` where the issuer has post-quantum tokens off. Without ``post_quantum``
+            only ES256 is accepted. Needs ``cryptography`` 48 or later with ML-DSA; without it an ML-DSA token
+            is refused with ``unsupported_algorithm``.
 
     Raises:
         ValueError: without an issuer or audience, or with a URL that isn't https.
     """
 
     __slots__ = (
+        "_algorithms",
+        "_discovery_url",
+        "_expires_at",
         "_http",
         "_keys",
         "_last_attempt",
@@ -94,16 +104,17 @@ class TokenVerifier:
         self.issuer = issuer
         self.audiences = check_audiences(audience)
         self.leeway = float(leeway)
+        base = normalize_base_url(base_url)
         self.jwks_url = (
-            normalize_base_url(jwks_url, name="jwks_url")
-            if jwks_url is not None
-            else normalize_base_url(base_url)
-            + ("/.well-known/jwks-pq.json" if post_quantum else "/.well-known/jwks.json")
+            normalize_base_url(jwks_url, name="jwks_url") if jwks_url is not None else base + "/.well-known/jwks.json"
         )
+        self._algorithms = WITH_ML_DSA if post_quantum else ES256_ONLY
+        self._discovery_url = base + "/.well-known/openid-configuration" if post_quantum and jwks_url is None else None
         self._http = http_client
         self._keys: dict[str, VerificationKey] | None = None
         self._unsupported: dict[str, str] = {}
         self._refresh_at = -inf
+        self._expires_at = -inf
         self._last_attempt = -inf
         self._lock = Lock()
 
@@ -117,25 +128,24 @@ class TokenVerifier:
         http_client: httpx2.Client | None = None,
         post_quantum: bool = False,
     ) -> Self:
-        """Build a verifier from ``{base_url}/.well-known/openid-configuration``.
+        """Build a verifier from ``{base_url}/.well-known/openid-configuration``: its ``issuer`` and ``jwks_uri``.
 
-        It takes the document's ``issuer`` and ``jwks_uri`` (``pq_jwks_uri`` with ``post_quantum``).
+        With ``post_quantum``, the key set is ``pq_jwks_uri`` when the document has it, and the document is
+        read again at each key refresh (see ``post_quantum`` above).
 
         One network call; reuse the verifier.
 
         Raises:
             NetworkError: when the discovery document can't be fetched.
             APIError: when the answer isn't a discovery document.
-            ValueError: when ``audience`` is missing or ``jwks_uri`` isn't https.
+            ValueError: when ``audience`` is missing, ``jwks_uri`` isn't https, or with ``post_quantum``,
+                ``pq_jwks_uri`` isn't https on ``jwks_uri``'s origin.
         """
         url = normalize_base_url(base_url) + "/.well-known/openid-configuration"
         response = _get(url, http_client)
         document = _json(response)
         issuer = document.get("issuer") if isinstance(document, dict) else None
         jwks_uri = document.get("jwks_uri") if isinstance(document, dict) else None
-        pq_jwks_uri = document.get("pq_jwks_uri") if isinstance(document, dict) else None
-        if post_quantum and isinstance(pq_jwks_uri, str):
-            jwks_uri = pq_jwks_uri
         if response.status_code != 200 or not isinstance(issuer, str) or not isinstance(jwks_uri, str):
             raise APIError(
                 "The discovery document could not be read.",
@@ -143,14 +153,18 @@ class TokenVerifier:
                 code="invalid_response" if response.status_code == 200 else f"http_{response.status_code}",
                 headers=response.headers,
             )
-        return cls(
+        if not post_quantum:
+            return cls(issuer=issuer, audience=audience, jwks_url=jwks_uri, leeway=leeway, http_client=http_client)
+        verifier = cls(
             issuer=issuer,
             audience=audience,
-            jwks_url=jwks_uri,
+            base_url=base_url,
             leeway=leeway,
             http_client=http_client,
-            post_quantum=post_quantum,
+            post_quantum=True,
         )
+        verifier.jwks_url = _key_set_url(document)
+        return verifier
 
     def verify(self, token: str) -> AccessTokenClaims:
         """Verify ``token`` and return its claims.
@@ -161,7 +175,7 @@ class TokenVerifier:
                 ``unknown_key``, ``invalid_signature``, ``token_expired``, ``token_not_yet_valid``,
                 ``invalid_issuer``, ``invalid_audience`` or ``jwks_unavailable``.
         """
-        parsed = parse_token(token)
+        parsed = parse_token(token, self._algorithms)
         key = self._key(parsed.kid)
         verify_signature(key, parsed)
         return check_claims(
@@ -196,28 +210,33 @@ class TokenVerifier:
                 return
             self._last_attempt = now
             try:
-                keys = self._fetch()
+                url = self.jwks_url if self._discovery_url is None else self._discover(self._discovery_url)
+                document, ttl = _read(url, self._http)
+                keys = parse_jwks(document, self._algorithms)
             except TokenVerificationError:
-                # Try again after the cooldown rather than on every token. Keys
-                # already in hand keep verifying through the outage.
+                # Retry after the cooldown; keys in hand verify through an outage, up to their maximum age.
+                if now >= self._expires_at:
+                    self._keys, self._unsupported = None, {}
                 self._refresh_at = now + JWKS_REFRESH_COOLDOWN
+                if self._keys is not None:
+                    self._refresh_at = min(self._refresh_at, self._expires_at)
                 if self._keys is None or unknown_kid:
                     raise
                 return
+            self.jwks_url = url
             self._keys, self._unsupported = keys.keys, keys.unsupported
-            self._refresh_at = now + JWKS_CACHE_TTL
+            self._refresh_at = now + ttl
+            self._expires_at = now + JWKS_MAX_AGE
 
-    def _fetch(self) -> JWKS:
+    def _discover(self, url: str) -> str:
+        document, _ = _read(url, self._http)
+        if document.get("issuer") != self.issuer:
+            raise TokenVerificationError("jwks_unavailable", "The discovery document names another issuer.")
         try:
-            response = _get(self.jwks_url, self._http)
-        except NetworkError as exc:
-            raise TokenVerificationError("jwks_unavailable", "The issuer's signing keys could not be fetched.") from exc
-        document = _json(response)
-        if response.status_code != 200 or not isinstance(document, dict):
-            raise TokenVerificationError(
-                "jwks_unavailable", f"The issuer's signing keys could not be read (HTTP {response.status_code})."
-            )
-        return parse_jwks(document)
+            return _key_set_url(document)
+        except ValueError:
+            message = "The discovery document names no usable key set."
+            raise TokenVerificationError("jwks_unavailable", message) from None
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(issuer={self.issuer!r}, audiences={self.audiences!r})"
@@ -234,6 +253,41 @@ def _get(url: str, http_client: httpx2.Client | None) -> httpx2.Response:
         raise RequestTimeoutError(f"GET {url} got no response in time.") from exc
     except httpx2.HTTPError as exc:
         raise NetworkError(f"GET {url} failed: {type(exc).__name__}: {exc}") from exc
+
+
+def _read(url: str, http_client: httpx2.Client | None) -> tuple[dict[str, Any], float]:
+    """The JSON object at ``url``, and how long it may be cached."""
+    try:
+        response = _get(url, http_client)
+    except NetworkError as exc:
+        raise TokenVerificationError("jwks_unavailable", "The issuer's signing keys could not be fetched.") from exc
+    document = _json(response)
+    if response.status_code != 200 or not isinstance(document, dict):
+        raise TokenVerificationError(
+            "jwks_unavailable", f"The issuer's signing keys could not be read (HTTP {response.status_code})."
+        )
+    return document, cache_ttl(response.headers.get("Cache-Control"))
+
+
+def _key_set_url(document: dict[str, Any]) -> str:
+    """The discovery document's ``pq_jwks_uri``, or its ``jwks_uri`` where it has none."""
+    jwks_uri, pq_jwks_uri = document.get("jwks_uri"), document.get("pq_jwks_uri")
+    if not isinstance(jwks_uri, str):
+        raise ValueError("The discovery document names no key set (jwks_uri).")
+    jwks_uri = normalize_base_url(jwks_uri, name="jwks_uri")
+    if pq_jwks_uri is None:
+        return jwks_uri
+    if not isinstance(pq_jwks_uri, str):
+        raise ValueError("pq_jwks_uri must be a URL.")
+    pq_jwks_uri = normalize_base_url(pq_jwks_uri, name="pq_jwks_uri")
+    if _origin(pq_jwks_uri) != _origin(jwks_uri):
+        raise ValueError("pq_jwks_uri must be on the same origin as jwks_uri.")
+    return pq_jwks_uri
+
+
+def _origin(url: str) -> tuple[str, str | None, int]:
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
 
 
 def _json(response: httpx2.Response) -> Any:

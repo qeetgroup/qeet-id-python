@@ -373,15 +373,19 @@ claims["sub"], claims.get("organization_id"), claims.get("scope")
 |:--|:--|
 | 🔏 **Algorithm** | ES256, and ML-DSA-65 or ML-DSA-87 with `post_quantum=True`, each key only in its own algorithm; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
 | ✅ **Claims** | `iss` and `aud` must match; `exp`, `nbf` and `iat` are checked with 30 s of leeway (`leeway=`) |
-| 🗝️ **Keys** | cached for five minutes; a token naming an unknown `kid` refetches them at most every 30 s |
-| 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached; it is retried every 30 s |
+| 🗝️ **Keys** | cached for the key set's `Cache-Control` `max-age`, from 30 s to an hour (five minutes without one); a token naming an unknown `kid` refetches them at most every 30 s |
+| 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached, for up to an hour after they were fetched; it is retried every 30 s |
 
 An application can have its tokens signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964), post-quantum
-algorithms, instead of ES256. Their keys are published apart, at the discovery document's `pq_jwks_uri`. Pass
-`post_quantum=True` to `TokenVerifier.from_discovery` (or to `TokenVerifier`) to read that key set; it then verifies
-ES256 and ML-DSA tokens alike. ML-DSA needs `cryptography` 48 or later on a build with ML-DSA (the published wheels
-of current releases have it); elsewhere an ML-DSA token is refused with `unsupported_algorithm`. ML-DSA tokens are
-about 4.4 KB (ML-DSA-65) or 6.2 KB (ML-DSA-87).
+algorithms, instead of ES256. Their keys are published apart, at the discovery document's `pq_jwks_uri` (a Qeet ID
+extension), and only where the deployment has post-quantum tokens on. Pass `post_quantum=True` to
+`TokenVerifier.from_discovery` (or to `TokenVerifier`): at each key refresh it reads the discovery document again,
+which must name the same issuer, and fetches `pq_jwks_uri` (https, on `jwks_uri`'s origin, or the document is
+refused), or `jwks_uri` where there is none, so it verifies ES256
+and ML-DSA tokens alike and keeps working on ES256 alone when post-quantum tokens are off. Without `post_quantum`,
+ML-DSA tokens are refused with `unsupported_algorithm`. ML-DSA needs `cryptography` 48 or later on a build with
+ML-DSA (the published wheels have it); elsewhere an ML-DSA token is refused with `unsupported_algorithm`. ML-DSA
+tokens are about 4.4 KB (ML-DSA-65) or 6.2 KB (ML-DSA-87).
 
 A token verified offline stays valid until it expires, even if its session was revoked. Where revocation must take
 effect at once, introspect instead:

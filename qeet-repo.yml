@@ -36,7 +36,7 @@ architecture:
   wire_types: TypedDict                # the API's field names; bodies as Unpack keyword arguments (ADR-0004)
   error_style: raise                   # QeetIDError hierarchy
   retries: retry-safe-only             # ADR-0005
-  jwt: cryptography                    # ES256, no JWT library (ADR-0006)
+  jwt: cryptography                    # ES256 and ML-DSA, no JWT library (ADR-0006)
   oauth_client_auth: client_secret_basic  # form-encoded first (ADR-0007)
   shared: [src/qeet_id/_errors.py, src/qeet_id/_retry.py, src/qeet_id/_request.py, src/qeet_id/_pagination.py, src/qeet_id/_jwt.py, src/qeet_id/webhooks.py]
 
@@ -55,7 +55,8 @@ defaults:
   max_retries: 2
   retry_backoff: 0.5s doubling to 8s, equal jitter; Retry-After honoured up to 60s
   webhook_tolerance_seconds: 300
-  jwks_cache_ttl_seconds: 300
+  jwks_cache_ttl_seconds: 300             # without Cache-Control max-age; else max-age, 30 to 3600
+  jwks_max_age_seconds: 3600
   jwks_refresh_cooldown_seconds: 30
   token_leeway_seconds: 30
   client_credentials_refresh_margin_seconds: 60

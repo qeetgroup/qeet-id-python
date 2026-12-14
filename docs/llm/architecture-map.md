@@ -77,7 +77,7 @@ src/qeet_id/types/{identity,access,federation,developer,operations}.py   the Typ
 | `docs/design-decisions/ADR-0003-namespaces-and-area-modules.md` | Namespaces, one module per API area |
 | `docs/design-decisions/ADR-0004-typed-dicts-and-keyword-arguments.md` | TypedDicts with the API's names; keyword bodies |
 | `docs/design-decisions/ADR-0005-retries-and-idempotency.md` | Retry only what can't happen twice |
-| `docs/design-decisions/ADR-0006-tokens-with-cryptography.md` | ES256 with `cryptography`, no JWT library |
+| `docs/design-decisions/ADR-0006-tokens-with-cryptography.md` | ES256 and ML-DSA with `cryptography`, no JWT library |
 | `docs/design-decisions/ADR-0007-oauth-client-secret-basic.md` | OAuth clients use `client_secret_basic` |
 
 Also `docs/architecture/ARCHITECTURE.md`, `docs/engineering-practices.md`, `docs/FUTURE.md`.

@@ -9,9 +9,19 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 ### Added
 
 - **ML-DSA tokens (post-quantum).** `TokenVerifier` and `AsyncTokenVerifier` (and their `from_discovery`) take
-  `post_quantum=True` to verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964),
-  from the key set at `pq_jwks_uri` (`/.well-known/jwks-pq.json`). Each key verifies only its own algorithm.
-  Needs `cryptography` 48 or later with ML-DSA; elsewhere an ML-DSA token is refused with `unsupported_algorithm`.
+  `post_quantum=True` to verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964).
+  Each key refresh reads the discovery document, which must name the same issuer, and fetches its `pq_jwks_uri`
+  (`/.well-known/jwks-pq.json`; https, on `jwks_uri`'s origin), or its `jwks_uri` where post-quantum tokens are
+  off. Each key verifies only its own algorithm; without `post_quantum` only ES256 is accepted. Needs
+  `cryptography` 48 or later with ML-DSA; elsewhere an ML-DSA token is refused with `unsupported_algorithm`.
+
+### Changed
+
+- **Keys are cached for the key set's `Cache-Control` `max-age`**, from 30 seconds to an hour (`no-store` and
+  `no-cache` count as 0); five minutes, as before, when it sends none.
+- **Keys are never used more than an hour after they were fetched.** While the issuer can't be reached, the keys in
+  hand keep verifying for up to an hour, not indefinitely; then tokens are refused with `jwks_unavailable` until
+  the keys can be fetched again.
 
 ## [0.2.0] — 2026-11-21
 
