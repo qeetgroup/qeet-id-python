@@ -51,6 +51,7 @@ from qeet_id._async.resources.operations import (
     AsyncAuditLogs,
     AsyncBilling,
     AsyncEmailTemplates,
+    AsyncEncryptionKeys,
     AsyncGDPR,
     AsyncLogSinks,
     AsyncRateLimits,
@@ -177,6 +178,7 @@ class AsyncQeetID:
         self.gdpr = AsyncGDPR(transport)
         self.email_templates = AsyncEmailTemplates(transport)
         self.retention = AsyncRetention(transport)
+        self.encryption_keys = AsyncEncryptionKeys(transport)
         self.log_sinks = AsyncLogSinks(transport)
         self.rate_limits = AsyncRateLimits(transport)
 

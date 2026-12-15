@@ -2,17 +2,20 @@ import base64
 import functools
 import json
 import time
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
 import anyio
 import httpx2
 import pytest
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from qeet_id import APIError, NetworkError, TokenVerificationError
+from qeet_id import _jwt as jwt_module
 from qeet_id._async import _token_verifier as async_module
 from qeet_id._sync import _token_verifier as sync_module
 from qeet_id.tokens import AsyncTokenVerifier, TokenVerifier
@@ -72,6 +75,7 @@ class JWKS:
         self.fetches = 0
         self.failing: Exception | int | None = None
         self.raw: bytes | None = None
+        self.headers: dict[str, str] = {}
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.fetches += 1
@@ -81,7 +85,7 @@ class JWKS:
             return httpx2.Response(self.failing, json={"error": {"code": "x", "message": "down"}})
         if self.raw is not None:
             return httpx2.Response(200, content=self.raw)
-        return httpx2.Response(200, json={"keys": self.keys})
+        return httpx2.Response(200, json={"keys": self.keys}, headers=self.headers)
 
 
 class Clock:
@@ -215,6 +219,27 @@ async def test_a_rotated_in_key_is_fetched_at_most_every_30_seconds(kind: Kind, 
     clock.now += 31
     await run(v.verify(rotated))
     assert jwks.fetches == 2
+
+
+async def test_a_rotation_as_the_server_runs_it(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"))
+    jwks.headers = {"Cache-Control": "public, max-age=3600"}
+    v = verifier(kind, jwks)
+    payload = claims()
+    old, new = token(payload), token(payload, key=KEY_B, kid="k2")
+    assert await run(v.verify(old)) == payload
+    jwks.keys.append(jwk(KEY_B, "k2"))  # published a week before it signs
+    clock.now += 3600
+    assert await run(v.verify(old)) == payload
+    assert await run(v.verify(new)) == payload  # in hand before it signs
+    assert jwks.fetches == 2
+    jwks.keys = [jwk(KEY_B, "k2")]  # retired, or withdrawn in an emergency
+    clock.now += 3599
+    assert await run(v.verify(old)) == payload  # cached at most an hour
+    clock.now += 1
+    assert await code_of(lambda: v.verify(old)) == "unknown_key"
+    assert await run(v.verify(new)) == payload
+    assert jwks.fetches == 3
 
 
 async def test_made_up_kids_cant_amplify_into_fetches(kind: Kind, clock: Clock) -> None:
@@ -355,3 +380,414 @@ async def test_without_a_client_each_fetch_opens_its_own(monkeypatch: pytest.Mon
     assert v.jwks_url == "http://localhost:4001/.well-known/jwks.json"
     await run(v.verify(token()))
     assert jwks.fetches == 1
+
+
+# ML-DSA (FIPS 204, RFC 9964): the tokens of applications that chose ML-DSA-65 or ML-DSA-87.
+
+PQ_KEYS: dict[str, Any] = {
+    "ML-DSA-65": mldsa.MLDSA65PrivateKey.generate(),
+    "ML-DSA-87": mldsa.MLDSA87PrivateKey.generate(),
+}
+DISCOVERY = "/.well-known/openid-configuration"
+EC_SET = "/.well-known/jwks.json"
+PQ_SET = "/.well-known/jwks-pq.json"
+
+
+def akp(alg: str, kid: str, key: Any = None, **extra: Any) -> dict[str, Any]:
+    """An ML-DSA public key as jwks-pq.json publishes it (kty AKP)."""
+    public = (key or PQ_KEYS[alg]).public_key().public_bytes_raw()
+    return {"kty": "AKP", "alg": alg, "pub": b64(public), "use": "sig", "kid": kid, **extra}
+
+
+def pq_token(
+    alg: str, payload: dict[str, Any] | None = None, *, key: Any = None, kid: str = "pq", header_alg: str | None = None
+) -> str:
+    head = {"alg": header_alg or alg, "typ": "JWT", "kid": kid}
+    signing_input = f"{b64(json.dumps(head).encode())}.{b64(json.dumps(payload or claims()).encode())}"
+    return f"{signing_input}.{b64((key or PQ_KEYS[alg]).sign(signing_input.encode()))}"
+
+
+async def verifies(v: TokenVerifier | AsyncTokenVerifier, jwt: str) -> bool:
+    """Whether ``v`` accepts ``jwt`` and returns exactly its own claims."""
+    payload = json.loads(base64.urlsafe_b64decode(jwt.split(".")[1] + "=="))
+    return bool(await run(v.verify(jwt)) == payload)
+
+
+class Issuer:
+    """A Qeet ID deployment the test controls: discovery and both key sets, counting fetches by path.
+
+    With post-quantum tokens off, discovery has no ``pq_jwks_uri`` and jwks-pq.json answers 404, as the server does.
+    """
+
+    def __init__(self, *keys: dict[str, Any], post_quantum: bool = True) -> None:
+        self.keys = list(keys)
+        self.post_quantum = post_quantum
+        self.issuer = ISSUER
+        self.pq_jwks_uri = "https://api.id.qeet.in" + PQ_SET
+        self.fetches: Counter[str] = Counter()
+        self.failing: int | None = None
+        self.cache_control: str | None = None
+
+    def handler(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        headers = {"Cache-Control": self.cache_control} if self.cache_control is not None else {}
+        self.fetches[path] += 1
+        if self.failing is not None:
+            return httpx2.Response(self.failing, json={"error": {"code": "x", "message": "down"}})
+        if path == DISCOVERY:
+            document: dict[str, Any] = {"issuer": self.issuer, "jwks_uri": "https://api.id.qeet.in" + EC_SET}
+            if self.post_quantum:
+                document["pq_jwks_uri"] = self.pq_jwks_uri
+            return httpx2.Response(200, json=document)
+        if path == EC_SET:
+            return httpx2.Response(200, json={"keys": [k for k in self.keys if k["kty"] != "AKP"]}, headers=headers)
+        if path == PQ_SET and self.post_quantum:
+            return httpx2.Response(200, json={"keys": self.keys}, headers=headers)
+        return httpx2.Response(404, json={"error": {"code": "not_found", "message": "Not found."}})
+
+
+async def pq_verifier(kind: Kind, issuer: Issuer, *, via: str = "discovery") -> TokenVerifier | AsyncTokenVerifier:
+    """A post_quantum verifier over ``issuer``, built from discovery or configured directly."""
+    transport = httpx2.MockTransport(issuer.handler)
+    if kind == "sync":
+        client = httpx2.Client(transport=transport)
+        if via == "discovery":
+            return TokenVerifier.from_discovery(audience=AUDIENCE, http_client=client, post_quantum=True)
+        return TokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=client, post_quantum=True)
+    async_client = httpx2.AsyncClient(transport=transport)
+    if via == "discovery":
+        return await AsyncTokenVerifier.from_discovery(audience=AUDIENCE, http_client=async_client, post_quantum=True)
+    return AsyncTokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=async_client, post_quantum=True)
+
+
+@pytest.mark.parametrize("via", ["discovery", "constructor"])
+@pytest.mark.parametrize("alg", ["ML-DSA-65", "ML-DSA-87"])
+async def test_an_ml_dsa_token_verifies(kind: Kind, clock: Clock, alg: str, via: str) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp(alg, "pq"))
+    v = await pq_verifier(kind, issuer, via=via)
+    assert await verifies(v, pq_token(alg))
+    assert await verifies(v, token())
+    assert v.jwks_url == "https://api.id.qeet.in" + PQ_SET
+    assert issuer.fetches[PQ_SET] == 1
+    assert issuer.fetches[EC_SET] == 0
+
+
+@pytest.mark.parametrize("via", ["discovery", "constructor"])
+async def test_without_pq_jwks_uri_es256_alone_verifies(kind: Kind, clock: Clock, via: str) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"), post_quantum=False)
+    v = await pq_verifier(kind, issuer, via=via)
+    assert await verifies(v, token())
+    assert v.jwks_url == "https://api.id.qeet.in" + EC_SET
+    assert issuer.fetches[PQ_SET] == 0
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unknown_key"
+
+
+async def test_each_refresh_follows_discovery(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-87", "pq"), post_quantum=False)
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(token()))
+    issuer.post_quantum = True  # turned on: the next refresh reads pq_jwks_uri
+    clock.now += 301
+    assert await verifies(v, pq_token("ML-DSA-87"))
+    issuer.post_quantum = False  # and off again: back to jwks_uri, with no errors
+    clock.now += 301
+    assert await verifies(v, token())
+    assert v.jwks_url == "https://api.id.qeet.in" + EC_SET
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87"))) == "unknown_key"
+
+
+async def test_without_post_quantum_ml_dsa_is_refused(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    v = verifier(kind, jwks, jwks_url="https://api.id.qeet.in" + PQ_SET)
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unsupported_algorithm"
+    assert await verifies(v, token())
+    assert await code_of(lambda: v.verify(token(kid="pq"))) == "unknown_key"  # the AKP key isn't loaded
+
+
+async def test_a_pinned_key_set_is_used_as_given(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(akp("ML-DSA-87", "pq"))
+    v = verifier(kind, jwks, jwks_url="https://keys.example/jwks-pq.json", post_quantum=True)
+    assert await verifies(v, pq_token("ML-DSA-87"))
+    assert jwks.fetches == 1  # no discovery
+
+
+async def test_discovery_must_name_the_same_issuer(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    issuer.issuer = "https://evil.example"
+    v = await pq_verifier(kind, issuer, via="constructor")
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"
+    assert issuer.fetches[PQ_SET] == 0
+
+
+@pytest.mark.parametrize(
+    ("pq_jwks_uri", "reason"),
+    [
+        ("http://api.id.qeet.in/.well-known/jwks-pq.json", "https"),
+        ("https://keys.example/.well-known/jwks-pq.json", "same origin"),
+        ("https://api.id.qeet.in:8443/.well-known/jwks-pq.json", "same origin"),
+        (7, "a URL"),
+    ],
+)
+async def test_a_bad_pq_jwks_uri_is_refused(kind: Kind, clock: Clock, pq_jwks_uri: Any, reason: str) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    issuer.pq_jwks_uri = pq_jwks_uri
+    with pytest.raises(ValueError, match=reason):
+        await pq_verifier(kind, issuer)
+    v = await pq_verifier(kind, issuer, via="constructor")
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"
+    assert issuer.fetches[PQ_SET] == issuer.fetches[EC_SET] == 0
+
+
+async def test_discovery_without_a_key_set_is_unavailable(kind: Kind, clock: Clock) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"issuer": ISSUER})
+
+    transport = httpx2.MockTransport(handler)
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier(
+            issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.Client(transport=transport), post_quantum=True
+        )
+    else:
+        v = AsyncTokenVerifier(
+            issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport), post_quantum=True
+        )
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"
+
+
+async def test_an_unknown_kid_refreshes_once_then_fails(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(pq_token("ML-DSA-65")))
+    rotated_key = mldsa.MLDSA65PrivateKey.generate()
+    issuer.keys.append(akp("ML-DSA-65", "pq-next", rotated_key))  # published before it signs
+    clock.now += 31
+    assert await verifies(v, pq_token("ML-DSA-65", key=rotated_key, kid="pq-next"))
+    assert issuer.fetches[PQ_SET] == 2
+    for n in range(20):
+        assert await code_of(functools.partial(v.verify, pq_token("ML-DSA-87", kid=f"made-up-{n}"))) == "unknown_key"
+    assert issuer.fetches[PQ_SET] == 2  # within the cooldown
+    clock.now += 31
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87", kid="made-up"))) == "unknown_key"
+    assert issuer.fetches[PQ_SET] == 3  # once more, then it fails
+    assert issuer.fetches[DISCOVERY] == issuer.fetches[PQ_SET] + 1  # one more for from_discovery
+
+
+async def test_a_retired_key_stops_verifying_at_the_next_refresh(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(pq_token("ML-DSA-65")))
+    issuer.keys = [jwk(KEY_A, "k1")]  # retired early, in an emergency
+    clock.now += 301
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unknown_key"
+
+
+async def test_the_cache_window(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-87", "pq"))
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(pq_token("ML-DSA-87")))
+    clock.now += 299
+    await run(v.verify(pq_token("ML-DSA-87")))
+    assert issuer.fetches[PQ_SET] == 1  # cached for five minutes
+    clock.now += 2
+    await run(v.verify(pq_token("ML-DSA-87")))
+    assert issuer.fetches[PQ_SET] == 2
+    issuer.failing = 503
+    clock.now += 3599
+    await run(v.verify(pq_token("ML-DSA-87")))  # the issuer is down; the keys in hand still verify
+    clock.now += 1
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87"))) == "jwks_unavailable"  # never past an hour
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"
+    issuer.failing = None
+    clock.now += 31
+    assert await verifies(v, pq_token("ML-DSA-87"))
+
+
+@pytest.mark.parametrize(
+    ("cache_control", "ttl"),
+    [
+        ("public, max-age=3600", 3600),
+        ("max-age=600", 600),
+        ('max-age="120", must-revalidate', 120),
+        ("max-age=86400", 3600),  # never more than an hour
+        ("max-age=0", 30),  # never a fetch per token
+        ("no-store", 30),
+        ("no-cache, max-age=600", 30),
+        ("s-maxage=600", 300),
+        ("max-age=soon", 300),
+        (None, 300),
+    ],
+)
+async def test_keys_are_cached_for_the_max_age(kind: Kind, clock: Clock, cache_control: str | None, ttl: int) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"))
+    issuer.cache_control = cache_control
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(pq_token("ML-DSA-65")))
+    clock.now += ttl - 1
+    await run(v.verify(pq_token("ML-DSA-65")))
+    assert issuer.fetches[PQ_SET] == 1
+    clock.now += 1
+    await run(v.verify(pq_token("ML-DSA-65")))
+    assert issuer.fetches[PQ_SET] == 2
+
+
+async def test_with_max_age_3600_an_outage_refuses_after_the_hour(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"))
+    issuer.cache_control = "max-age=3600"
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(token()))
+    issuer.failing = 503
+    clock.now += 3599
+    await run(v.verify(token()))
+    clock.now += 1
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"
+
+
+async def test_each_key_verifies_only_its_own_algorithm(kind: Kind, clock: Clock) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq65"), akp("ML-DSA-87", "pq87"))
+    v = await pq_verifier(kind, issuer)
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="pq87"))) == "unsupported_algorithm"
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87", kid="pq65"))) == "unsupported_algorithm"
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="k1"))) == "unsupported_algorithm"
+    assert await code_of(lambda: v.verify(token(kid="pq65"))) == "unsupported_algorithm"
+
+
+@pytest.mark.parametrize("alg", ["none", "HS256", "HS512", "RS256", "ML-DSA-44", "EdDSA"])
+async def test_algorithms_off_the_allow_list_are_refused(kind: Kind, clock: Clock, alg: str) -> None:
+    v = await pq_verifier(kind, Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq")))
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", header_alg=alg))) == "unsupported_algorithm"
+
+
+async def test_forged_ml_dsa_tokens_are_refused(kind: Kind, clock: Clock) -> None:
+    v = await pq_verifier(kind, Issuer(akp("ML-DSA-65", "pq")))
+    forger = mldsa.MLDSA65PrivateKey.generate()
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", key=forger))) == "invalid_signature"
+    head, _, sig = pq_token("ML-DSA-65").split(".")
+    tampered = f"{head}.{b64(json.dumps(claims(sub='admin')).encode())}.{sig}"
+    assert await code_of(lambda: v.verify(tampered)) == "invalid_signature"
+    payload = b64(json.dumps(claims()).encode())
+    assert await code_of(lambda: v.verify(f"{head}.{payload}.{sig[:100]}")) == "invalid_signature"
+    flipped = b64(bytes([base64.urlsafe_b64decode(sig + "==")[0] ^ 1]) + base64.urlsafe_b64decode(sig + "==")[1:])
+    assert await code_of(lambda: v.verify(f"{head}.{payload}.{flipped}")) == "invalid_signature"
+
+
+async def test_unusable_akp_keys_are_skipped(kind: Kind, clock: Clock) -> None:
+    good = akp("ML-DSA-65", "pq")
+    issuer = Issuer(
+        {k: v for k, v in good.items() if k != "alg"} | {"kid": "no-alg"},
+        {**good, "kid": "pq44", "alg": "ML-DSA-44"},
+        {**good, "kid": "wrong-size", "alg": "ML-DSA-87"},
+        {**good, "kid": "bad-b64", "pub": "!!"},
+        {**good, "kid": "enc", "use": "enc"},
+        good,
+    )
+    v = await pq_verifier(kind, issuer)
+    await run(v.verify(pq_token("ML-DSA-65")))
+    clock.now += 31
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="no-alg"))) == "unknown_key"
+    clock.now += 31
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-87", kid="wrong-size"))) == "unknown_key"
+
+
+class _NoMLDSA:
+    """A cryptography build whose backend has no ML-DSA: the classes exist, but refuse every key."""
+
+    class MLDSA65PublicKey:
+        @staticmethod
+        def from_public_bytes(data: bytes) -> Any:
+            raise UnsupportedAlgorithm("ML-DSA is not supported by this backend.")
+
+    MLDSA87PublicKey = MLDSA65PublicKey
+
+
+@pytest.mark.parametrize("runtime", [None, _NoMLDSA])
+async def test_a_runtime_without_ml_dsa_says_so(
+    kind: Kind, clock: Clock, monkeypatch: pytest.MonkeyPatch, runtime: Any
+) -> None:
+    monkeypatch.setattr(jwt_module, "_mldsa", runtime)
+    v = await pq_verifier(kind, Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq")))
+    assert await verifies(v, token())
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unsupported_algorithm"
+
+
+ATTACKER = ec.generate_private_key(ec.SECP256R1())
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [
+        (EC_SET, "http://api.id.qeet.in/.well-known/jwks.json"),
+        (EC_SET, "https://keys.example/jwks.json"),
+        (DISCOVERY, "http://api.id.qeet.in/.well-known/openid-configuration"),
+        (PQ_SET, "https://keys.example/jwks-pq.json"),
+        (PQ_SET, "http://api.id.qeet.in/.well-known/jwks-pq.json"),
+    ],
+)
+async def test_no_fetch_follows_a_redirect(kind: Kind, clock: Clock, path: str, location: str) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"), post_quantum=path != EC_SET)
+    served: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        served.append(str(request.url))
+        if str(request.url) == location:
+            return httpx2.Response(200, json={"keys": [jwk(ATTACKER, "k1")]})
+        if request.url.path == path:
+            return httpx2.Response(302, headers={"Location": location})
+        return issuer.handler(request)
+
+    transport = httpx2.MockTransport(handler)
+    options: dict[str, Any] = {"issuer": ISSUER, "audience": AUDIENCE, "post_quantum": path != EC_SET}
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier(
+            http_client=httpx2.Client(transport=transport, follow_redirects=True), **options
+        )
+    else:
+        v = AsyncTokenVerifier(http_client=httpx2.AsyncClient(transport=transport, follow_redirects=True), **options)
+    assert await code_of(lambda: v.verify(token(key=ATTACKER))) == "jwks_unavailable"
+    assert location not in served
+
+
+async def test_from_discovery_follows_no_redirect(kind: Kind) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.host == "api.id.qeet.in"
+        return httpx2.Response(302, headers={"Location": "http://evil.example/.well-known/openid-configuration"})
+
+    transport = httpx2.MockTransport(handler)
+    call: Callable[[], Any]
+    if kind == "sync":
+        client = httpx2.Client(transport=transport, follow_redirects=True)
+        call = functools.partial(TokenVerifier.from_discovery, audience=AUDIENCE, http_client=client)
+    else:
+        async_client = httpx2.AsyncClient(transport=transport, follow_redirects=True)
+        call = functools.partial(AsyncTokenVerifier.from_discovery, audience=AUDIENCE, http_client=async_client)
+    with pytest.raises(APIError) as caught:
+        await run(call())
+    assert caught.value.status == 302
+
+
+async def test_a_key_set_with_a_malformed_alg_still_verifies_its_good_keys(kind: Kind, clock: Clock) -> None:
+    good = akp("ML-DSA-65", "pq")
+    issuer = Issuer({**good, "kid": "list", "alg": ["ML-DSA-65"]}, {**good, "kid": "dict", "alg": {}}, jwk(KEY_A, "k1"))
+    v = await pq_verifier(kind, issuer)
+    assert await verifies(v, token())
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="list"))) == "unknown_key"
+
+
+async def test_a_slow_failed_refresh_never_keeps_keys_past_the_hour(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"))
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        if jwks.failing is not None:
+            clock.now += 10  # the request takes its time, then fails
+        return jwks.handler(request)
+
+    transport = httpx2.MockTransport(slow)
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier(
+            issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.Client(transport=transport)
+        )
+    else:
+        v = AsyncTokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport))
+    await run(v.verify(token()))
+    jwks.failing = 503
+    clock.now += 3595
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"

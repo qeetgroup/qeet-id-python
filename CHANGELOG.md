@@ -6,6 +6,48 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ## [Unreleased]
 
+Follows the API as of the 2027.1.0 release.
+
+### Changed (breaking)
+
+- **`email_templates.update` takes the template's words in the API's new shape**, as do the `draft` of
+  `email_templates.preview` and `email_templates.send_test`: `content` (`subject`, `preheader`, `heading`,
+  `message`, `button_text`), `translations` by language and `default_locale`. The API no longer reads `subject`,
+  `body` or `options`, so the old call no longer saves anything. `EmailTemplate` has `kind`, `content`,
+  `translations` and `default_locale` in place of `subject`, `body` and `options`; `EmailLocalizedContent` has the
+  new parts; `EmailTemplateOptions` is gone. To update: `update(org, key, subject=s, body=b)` becomes
+  `update(org, key, content={"subject": s, "heading": h, "message": m})`.
+
+### Added
+
+- **ML-DSA tokens (post-quantum).** `TokenVerifier` and `AsyncTokenVerifier` (and their `from_discovery`) take
+  `post_quantum=True` to verify the tokens of applications signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964).
+  Each key refresh reads the discovery document, which must name the same issuer, and fetches its `pq_jwks_uri`
+  (`/.well-known/jwks-pq.json`; https, on `jwks_uri`'s origin), or its `jwks_uri` where post-quantum tokens are
+  off. Each key verifies only its own algorithm; without `post_quantum` only ES256 is accepted. Needs
+  `cryptography` 48 or later with ML-DSA; elsewhere an ML-DSA token is refused with `unsupported_algorithm`.
+- `users.set_password(..., change_at_next_sign_in=True)` sets a temporary password, changed at the next sign-in.
+- `auth_policies.update(..., sign_up_email_verification="strict" | "soft")`, and the field on `AuthPolicy`.
+- `applications.update(..., disabled=..., skip_consent=...)`, and `disabled_at` and `skip_consent` on `Application`.
+- `sync_interval_minutes` on `ldap_connections.create` and `update`, and on `LDAPConnection`.
+- `ended_reason` and `sign_in_grace_until` on `Subscription`; `required_plans` on `Entitlements`; `preheader` on
+  `EmailTemplatePreview`.
+- `encryption_keys.get(organization_id)`: what protects the organization's stored secrets (`EncryptionKeyPolicy`), where
+  the API has key management on.
+
+### Changed
+
+- **Keys are cached for the key set's `Cache-Control` `max-age`**, from 30 seconds to an hour (`no-store` and
+  `no-cache` count as 0); five minutes, as before, when it sends none.
+- **Keys are never used more than an hour after they were fetched.** While the issuer can't be reached, the keys in
+  hand keep verifying for up to an hour, not indefinitely; then tokens are refused with `jwks_unavailable` until
+  the keys can be fetched again.
+
+### Security
+
+- **Token verifiers never follow a redirect** when they fetch discovery or a key set, even with an `http_client`
+  that follows redirects. Such a client could be sent to plain http or another origin, and its keys trusted.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

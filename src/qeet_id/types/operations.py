@@ -1,4 +1,4 @@
-"""Operations: audit log, analytics, billing, GDPR, email templates, retention, log sinks, rate limits."""
+"""Operations: audit log, analytics, billing, GDPR, email templates, retention, encryption, log sinks, rate limits."""
 
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
@@ -30,8 +30,8 @@ __all__ = [
     "EmailLocalizedContent",
     "EmailTemplate",
     "EmailTemplateContent",
-    "EmailTemplateOptions",
     "EmailTemplatePreview",
+    "EncryptionKeyPolicy",
     "Entitlements",
     "ErasureRequest",
     "ExportRequest",
@@ -287,6 +287,10 @@ class Subscription(TypedDict):
     trial_end: str | None
     cancel_at_period_end: bool
     ended_at: NotRequired[str | None]
+    ended_reason: NotRequired[Literal["", "trial_ended", "canceled", "unpaid"] | str]
+    """Why a canceled subscription ended; empty otherwise."""
+    sign_in_grace_until: NotRequired[str | None]
+    """After a trial, until when company sign-in (SAML and OIDC) keeps working on the free plan."""
 
 
 class SubscriptionCancellation(TypedDict):
@@ -369,6 +373,8 @@ class Entitlements(TypedDict):
     plan: Literal["free", "starter", "pro", "enterprise"] | str
     features: dict[str, bool]
     limits: dict[str, int]
+    required_plans: dict[str, Literal["free", "starter", "pro", "enterprise"] | str]
+    """The lowest plan that includes each feature."""
 
 
 # ---------------------------------------------------------------------------
@@ -413,51 +419,57 @@ class ExportRequest(TypedDict):
 
 
 class EmailLocalizedContent(TypedDict, total=False):
-    """A template's text in one language."""
+    """A template's words in one language, each part on one line, using only the template's ``{{variables}}``.
+
+    Qeet ID adds the rest of the email (the code or link, the footer) in the organization's brand.
+    """
 
     subject: Required[str]
-    body: Required[str]
+    """Up to 200 characters."""
     preheader: str
-    body_html: str
-
-
-class EmailTemplateOptions(TypedDict, total=False):
-    preheader: str
-    body_html: str
-    default_locale: str
-    show_logo: bool
-    alignment: Literal["left", "center"]
-    translations: dict[str, EmailLocalizedContent]
+    """Shown after the subject in most inboxes. Up to 200 characters."""
+    heading: Required[str]
+    """Up to 120 characters."""
+    message: Required[str]
+    """Up to 600 characters."""
+    button_text: str
+    """Up to 40 characters. Required for a link template; not allowed on a code template."""
 
 
 class EmailTemplateContent(TypedDict, total=False):
-    """A template's editable content. ``{{name}}`` placeholders are filled in when it is sent."""
+    """A template's editable words: English ``content``, up to 20 ``translations``, and the default language."""
 
-    subject: Required[str]
-    body: Required[str]
-    options: EmailTemplateOptions
+    content: Required[EmailLocalizedContent]
+    translations: dict[str, EmailLocalizedContent]
+    """Other languages by BCP 47 tag; English stays in ``content``."""
+    default_locale: str
+    """Default ``en``."""
 
 
 class EmailTemplate(TypedDict):
-    """A template as it is used: the organization's override (``custom``), or the platform's default."""
+    """A template as it is sent: the organization's own version (``custom``), or the default."""
 
     key: str
     name: str
-    description: NotRequired[str]
-    variables: NotRequired[list[str]]
-    """The placeholders it may use."""
+    description: str
+    kind: Literal["code", "link"] | str
+    """``code`` for a code to type; ``link`` for a button."""
+    variables: list[str]
+    """The variables its words may use."""
     custom: bool
-    delivery_scope: NotRequired[Literal["organization", "platform"] | str]
-    subject: str
-    body: str
-    options: NotRequired[EmailTemplateOptions]
+    delivery_scope: Literal["organization", "platform"] | str
+    content: EmailLocalizedContent
+    translations: dict[str, EmailLocalizedContent]
+    default_locale: str
 
 
 class EmailTemplatePreview(TypedDict):
-    """A rendered template. Placeholders left as ``{{name}}`` were not given."""
+    """A template rendered as it is sent, with sample values."""
 
     subject: str
+    preheader: NotRequired[str]
     body: str
+    """The plain text sent beside the HTML."""
     html: NotRequired[str]
     locale: NotRequired[str]
 
@@ -484,6 +496,27 @@ class RetentionPreview(TypedDict):
 
 class RetentionRun(TypedDict):
     purged: int
+
+
+# ---------------------------------------------------------------------------
+# Encryption keys
+
+
+class EncryptionKeyPolicy(TypedDict):
+    """What protects the organization's stored secrets. The data key is the same for every organization."""
+
+    algorithm: str
+    """How stored secrets are sealed, such as ``AES-256-GCM``."""
+    strength_bits: Literal[128, 192, 256] | int
+    custody: Literal["aws_kms", "server_setting"] | str
+    """``aws_kms``: wrapped by a master key in AWS KMS; ``server_setting``: a setting given to the server."""
+    last_rotated_at: str | None
+    """``None`` when the data key hasn't changed since records began."""
+    rotation_days: int
+    backups_kept_days: int
+    """How long a deleted organization's data stays in the backups after it is purged."""
+    purge_after_days: int
+    """How long a deleted organization can be restored before its data is purged."""
 
 
 # ---------------------------------------------------------------------------

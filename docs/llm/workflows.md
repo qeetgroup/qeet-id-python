@@ -53,6 +53,9 @@ uv run --with pyyaml python scripts/snapshot_contract.py /path/to/qeet-id-server
 make test    # a request the contract no longer allows fails here
 ```
 
+A third ref adds the operations only it has, for a feature branch whose server routes aren't in the base ref yet
+(`... origin/release/2027.1.0 feat/key-management`); `source.overlay` lists them. Refresh from one ref once they meet.
+
 ## Recapture the webhook fixtures
 
 ```bash

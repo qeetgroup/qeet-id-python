@@ -11,7 +11,7 @@ src/qeet_id/_retry.py            which failures are retried, and after how long
 src/qeet_id/_request.py          Request, path(), query and body encoding, idempotency keys, Basic auth
 src/qeet_id/_pagination.py       ListResult, Page, AsyncPage, AsyncPaginator
 src/qeet_id/_config.py           base URL rules, headers, User-Agent
-src/qeet_id/_jwt.py              ES256 JWS parsing, signature and claim checks, JWKS parsing
+src/qeet_id/_jwt.py              ES256 and ML-DSA JWS parsing, signature and claim checks, JWKS parsing
 src/qeet_id/types/               the API's request and response TypedDicts, one module per area
 src/qeet_id/webhooks.py          webhook verification (no client needed)
 src/qeet_id/tokens.py            TokenVerifier and AsyncTokenVerifier (no client needed)
@@ -47,6 +47,8 @@ rest. On the async client it returns an `AsyncPaginator`, which sends nothing un
 ## Webhooks and tokens
 
 `construct_webhook_event` and the token verifiers need no client, so webhook receivers and resource servers
-need no API key. Webhooks use `hmac` and `hashlib`; tokens use `cryptography` for ECDSA (ADR-0006). The
-verifier caches the JWKS for five minutes, refetches for an unknown `kid` at most every 30 seconds, and
-keeps verifying with the keys in hand while the issuer can't be reached.
+need no API key. Webhooks use `hmac` and `hashlib`; tokens use `cryptography` for ECDSA and ML-DSA (ADR-0006). The
+verifier caches the JWKS for its `Cache-Control` `max-age` (30 seconds to an hour; five minutes without one),
+refetches for an unknown `kid` at most every 30 seconds, and keeps verifying with the keys in hand while the issuer
+can't be reached, for up to an hour after they were fetched. With `post_quantum`, each refresh reads the discovery
+document for the key set (`pq_jwks_uri`, same origin as `jwks_uri`, else `jwks_uri`).

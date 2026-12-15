@@ -197,11 +197,23 @@ class Users(APIResource):
         """Permanently delete a soft-deleted user. Irreversible."""
         self._request("DELETE", path("/v1/users/{}/purge", user_id), request_options=request_options)
 
-    def set_password(self, user_id: str, /, password: str, *, request_options: RequestOptions | None = None) -> None:
-        """Set or replace the user's password, ending every way they are signed in."""
-        self._request(
-            "POST", path("/v1/users/{}/password", user_id), json={"password": password}, request_options=request_options
-        )
+    def set_password(
+        self,
+        user_id: str,
+        /,
+        password: str,
+        *,
+        change_at_next_sign_in: bool | None = None,
+        request_options: RequestOptions | None = None,
+    ) -> None:
+        """Set or replace the user's password, ending every way they are signed in.
+
+        ``change_at_next_sign_in`` makes it temporary: it only lets them choose their own at their next sign-in.
+        """
+        body: dict[str, object] = {"password": password}
+        if change_at_next_sign_in is not None:
+            body["change_at_next_sign_in"] = change_at_next_sign_in
+        self._request("POST", path("/v1/users/{}/password", user_id), json=body, request_options=request_options)
 
     def reset_mfa(self, user_id: str, /, *, request_options: RequestOptions | None = None) -> None:
         """Clear every second factor of a locked-out user (account recovery)."""

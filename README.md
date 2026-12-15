@@ -28,7 +28,7 @@
 | 📄 **Pagination** | `for` (or `async for`) walks every item across pages; whole lists come as `ListResult` with `truncated` |
 | 🔐 **Two credentials** | An API key, or a service principal's client ID and secret, exchanged for a cached, renewed token |
 | 🪝 **Webhooks** | Timestamped HMAC-SHA256 verification in constant time, two secrets during a rotation, a five-minute replay window, typed events |
-| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, a JWKS cache that rides out outages |
+| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, a JWKS cache that rides out outages; ML-DSA-65/87 (post-quantum) with `post_quantum=True` |
 | 🤝 **OAuth** | Client credentials (with `expires_in`), code exchange, refresh, token exchange, device and CIBA polling, introspection, revocation, a token guard |
 | 🪶 **Lean** | Three runtime dependencies: `httpx2`, `anyio` and `cryptography`. No pydantic, no JWT library |
 
@@ -148,13 +148,23 @@ names. Responses are typed dicts with the API's field names too (`user["display_
 | 🛡️ **Access** | `roles` · `permissions` · `relationships` (ReBAC tuples) · `decisions` (OpenID AuthZEN) · `auth_policies` · `security_policies` · `ip_rules` · `threat_detection` (bots, risk, anomalies) |
 | 🌐 **Federation** | `oauth` · `applications` (OAuth/OpenID clients and RFC 8707 resources) · `service_principals` · `saml_connections` · `saml_service_providers` · `ldap_connections` · `scim` · `social_providers` · `admin_portal_links` |
 | 🛠️ **Developer** | `api_keys` · `agents` · `verifiable_credentials` · `auth_hooks` · `webhooks` · `secrets` · `token_vault` |
-| 📊 **Operations** | `audit_logs` · `analytics` · `billing` · `gdpr` · `email_templates` · `retention` · `log_sinks` · `rate_limits` |
+| 📊 **Operations** | `audit_logs` · `analytics` · `billing` · `gdpr` · `email_templates` · `retention` · `encryption_keys` · `log_sinks` · `rate_limits` |
 
 ```python
 page = client.audit_logs.list(organization_id, action="user.deleted", from_="2026-11-01T00:00:00Z")
 client.webhooks.update(organization_id, webhook_id, events=["user.created", "user.deleted"])
 rotated = client.webhooks.rotate_secret(organization_id, webhook_id)
 secrets = client.secrets.list(organization_id)  # ListResult: iterate it; secrets.truncated says if the API capped it
+client.email_templates.update(
+    organization_id,
+    "invite",
+    content={
+        "subject": "Join {{organization_name}}",
+        "heading": "You're invited",
+        "message": "{{inviter_name}} invited you to {{organization_name}}.",
+        "button_text": "Join",
+    },
+)
 ```
 
 A field named after a Python keyword takes a trailing underscore and is sent without it: `from_` is `from`.
@@ -371,10 +381,21 @@ claims["sub"], claims.get("organization_id"), claims.get("scope")
 
 | | |
 |:--|:--|
-| 🔏 **Algorithm** | ES256 only; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
+| 🔏 **Algorithm** | ES256, and ML-DSA-65 or ML-DSA-87 with `post_quantum=True`, each key only in its own algorithm; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
 | ✅ **Claims** | `iss` and `aud` must match; `exp`, `nbf` and `iat` are checked with 30 s of leeway (`leeway=`) |
-| 🗝️ **Keys** | cached for five minutes; a token naming an unknown `kid` refetches them at most every 30 s |
-| 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached; it is retried every 30 s |
+| 🗝️ **Keys** | cached for the key set's `Cache-Control` `max-age`, from 30 s to an hour (five minutes without one); a token naming an unknown `kid` refetches them at most every 30 s |
+| 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached, for up to an hour after they were fetched; it is retried every 30 s |
+
+An application can have its tokens signed with ML-DSA-65 or ML-DSA-87 (FIPS 204, RFC 9964), post-quantum
+algorithms, instead of ES256. Their keys are published apart, at the discovery document's `pq_jwks_uri` (a Qeet ID
+extension), and only where the deployment has post-quantum tokens on. Pass `post_quantum=True` to
+`TokenVerifier.from_discovery` (or to `TokenVerifier`): at each key refresh it reads the discovery document again,
+which must name the same issuer, and fetches `pq_jwks_uri` (https, on `jwks_uri`'s origin, or the document is
+refused), or `jwks_uri` where there is none, so it verifies ES256
+and ML-DSA tokens alike and keeps working on ES256 alone when post-quantum tokens are off. Without `post_quantum`,
+ML-DSA tokens are refused with `unsupported_algorithm`. ML-DSA needs `cryptography` 48 or later on a build with
+ML-DSA (the published wheels have it); elsewhere an ML-DSA token is refused with `unsupported_algorithm`. ML-DSA
+tokens are about 4.4 KB (ML-DSA-65) or 6.2 KB (ML-DSA-87).
 
 A token verified offline stays valid until it expires, even if its session was revoked. Where revocation must take
 effect at once, introspect instead:

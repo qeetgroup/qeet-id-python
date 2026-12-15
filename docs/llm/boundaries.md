@@ -38,7 +38,7 @@ A PyPI package whose **public names** (`qeet_id.__all__`, `qeet_id.types`, `qeet
 | Boundary | Enforcement |
 | --- | --- |
 | Credential → wire | `_async/_transport.py`, `_async/_credentials.py` — https only; no redirects; never logged or in an error or repr |
-| Token → claims | `_jwt.py`, `_async/_token_verifier.py` — ES256, known kid, issuer and audience required |
+| Token → claims | `_jwt.py`, `_async/_token_verifier.py` — ES256 or ML-DSA-65/87 in its key's own algorithm, known kid, issuer and audience required |
 | Webhook body → event | `webhooks.py` — HMAC over timestamp and body, constant-time, replay window |
 | Retry → side effects | `_retry.py`, `_async/_transport.py` — writes retried only with an idempotency key |
 | Identifier → path | `_request.py` `path()` — percent-encoded; empty and dot segments refused |
