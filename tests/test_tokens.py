@@ -75,6 +75,7 @@ class JWKS:
         self.fetches = 0
         self.failing: Exception | int | None = None
         self.raw: bytes | None = None
+        self.headers: dict[str, str] = {}
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         self.fetches += 1
@@ -84,7 +85,7 @@ class JWKS:
             return httpx2.Response(self.failing, json={"error": {"code": "x", "message": "down"}})
         if self.raw is not None:
             return httpx2.Response(200, content=self.raw)
-        return httpx2.Response(200, json={"keys": self.keys})
+        return httpx2.Response(200, json={"keys": self.keys}, headers=self.headers)
 
 
 class Clock:
@@ -218,6 +219,27 @@ async def test_a_rotated_in_key_is_fetched_at_most_every_30_seconds(kind: Kind, 
     clock.now += 31
     await run(v.verify(rotated))
     assert jwks.fetches == 2
+
+
+async def test_a_rotation_as_the_server_runs_it(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"))
+    jwks.headers = {"Cache-Control": "public, max-age=3600"}
+    v = verifier(kind, jwks)
+    payload = claims()
+    old, new = token(payload), token(payload, key=KEY_B, kid="k2")
+    assert await run(v.verify(old)) == payload
+    jwks.keys.append(jwk(KEY_B, "k2"))  # published a week before it signs
+    clock.now += 3600
+    assert await run(v.verify(old)) == payload
+    assert await run(v.verify(new)) == payload  # in hand before it signs
+    assert jwks.fetches == 2
+    jwks.keys = [jwk(KEY_B, "k2")]  # retired, or withdrawn in an emergency
+    clock.now += 3599
+    assert await run(v.verify(old)) == payload  # cached at most an hour
+    clock.now += 1
+    assert await code_of(lambda: v.verify(old)) == "unknown_key"
+    assert await run(v.verify(new)) == payload
+    assert jwks.fetches == 3
 
 
 async def test_made_up_kids_cant_amplify_into_fetches(kind: Kind, clock: Clock) -> None:
