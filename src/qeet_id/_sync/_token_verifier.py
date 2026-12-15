@@ -215,6 +215,7 @@ class TokenVerifier:
                 keys = parse_jwks(document, self._algorithms)
             except TokenVerificationError:
                 # Retry after the cooldown; keys in hand verify through an outage, up to their maximum age.
+                now = monotonic()  # the failed request may have taken a while
                 if now >= self._expires_at:
                     self._keys, self._unsupported = None, {}
                 self._refresh_at = now + JWKS_REFRESH_COOLDOWN

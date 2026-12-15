@@ -762,3 +762,32 @@ async def test_from_discovery_follows_no_redirect(kind: Kind) -> None:
     with pytest.raises(APIError) as caught:
         await run(call())
     assert caught.value.status == 302
+
+
+async def test_a_key_set_with_a_malformed_alg_still_verifies_its_good_keys(kind: Kind, clock: Clock) -> None:
+    good = akp("ML-DSA-65", "pq")
+    issuer = Issuer({**good, "kid": "list", "alg": ["ML-DSA-65"]}, {**good, "kid": "dict", "alg": {}}, jwk(KEY_A, "k1"))
+    v = await pq_verifier(kind, issuer)
+    assert await verifies(v, token())
+    assert await code_of(lambda: v.verify(pq_token("ML-DSA-65", kid="list"))) == "unknown_key"
+
+
+async def test_a_slow_failed_refresh_never_keeps_keys_past_the_hour(kind: Kind, clock: Clock) -> None:
+    jwks = JWKS(jwk(KEY_A, "k1"))
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        if jwks.failing is not None:
+            clock.now += 10  # the request takes its time, then fails
+        return jwks.handler(request)
+
+    transport = httpx2.MockTransport(slow)
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier(
+            issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.Client(transport=transport)
+        )
+    else:
+        v = AsyncTokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport))
+    await run(v.verify(token()))
+    jwks.failing = 503
+    clock.now += 3595
+    assert await code_of(lambda: v.verify(token())) == "jwks_unavailable"

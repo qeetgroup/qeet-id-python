@@ -266,7 +266,8 @@ def parse_jwks(document: object, algorithms: frozenset[str] = ES256_ONLY) -> JWK
             continue
         kid, alg, pub = jwk.get("kid"), jwk.get("alg"), jwk.get("pub")
         if jwk.get("kty") == "AKP":
-            if not (isinstance(kid, str) and kid and alg in ML_DSA_ALGORITHMS & algorithms and isinstance(pub, str)):
+            usable = isinstance(alg, str) and alg in ML_DSA_ALGORITHMS & algorithms
+            if not (usable and isinstance(kid, str) and kid and isinstance(pub, str)):
                 continue
             try:
                 pq_key = _mldsa_key(cast("str", alg), pub)
