@@ -254,6 +254,10 @@ class Application(TypedDict):
     client_uri: str
     web_origins: list[str]
     """Browser origins allowed to call the token endpoints."""
+    disabled_at: str | None
+    """When the application was turned off; ``None`` while it is on."""
+    skip_consent: bool
+    """People signing in skip the consent screen, as for an application the organization made itself."""
 
 
 class ApplicationCreateParams(TypedDict, total=False):
@@ -284,6 +288,9 @@ class ApplicationUpdateParams(TypedDict, total=False):
     logo_uri: str
     client_uri: str
     web_origins: list[str] | None
+    disabled: bool
+    """Turn the application off (``True``) or on again (``False``)."""
+    skip_consent: bool
 
 
 class ApplicationCreated(TypedDict):
@@ -599,6 +606,8 @@ class LDAPConnection(TypedDict):
     created_at: str
     updated_at: str
     last_login_at: str | None
+    sync_interval_minutes: int
+    """How often the scheduled sync reads the directory: 5 to 60."""
 
 
 class _LDAPConnectionFields(TypedDict, total=False):
@@ -609,6 +618,8 @@ class _LDAPConnectionFields(TypedDict, total=False):
     email_attribute: str
     name_attribute: str
     status: ConnectionStatus
+    sync_interval_minutes: int | None
+    """5 to 60 minutes; ``None`` for the default, 15."""
 
 
 class LDAPConnectionCreateParams(_LDAPConnectionFields, total=False):

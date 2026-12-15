@@ -192,8 +192,9 @@ async def test_optional_fields_are_left_out(api: MockAPI, kind: Kind) -> None:
     assert api.last.json == {}
     await run(client.verifiable_credentials.issue("t1", subject="s", type="T", ttl_seconds=60, claims={"a": 1}))
     assert api.last.json == {"subject": "s", "type": "T", "claims": {"a": 1}, "ttl_seconds": 60}
-    await run(client.email_templates.send_test("t1", "invite", draft={"subject": "s", "body": "b"}, locale="hi"))
-    assert api.last.json == {"draft": {"subject": "s", "body": "b"}, "locale": "hi"}
+    draft: Any = {"content": {"subject": "s", "heading": "h", "message": "m"}}
+    await run(client.email_templates.send_test("t1", "invite", draft=draft, locale="hi"))
+    assert api.last.json == {"draft": draft, "locale": "hi"}
     await run(client.applications.resources.create("t1", "https://mcp.example", name="MCP", server_client_id="app"))
     assert api.last.json == {"identifier": "https://mcp.example", "name": "MCP", "server_client_id": "app"}
     await run(client.admin_portal_links.create("t1", ["saml"]))
