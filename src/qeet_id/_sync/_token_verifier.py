@@ -245,8 +245,8 @@ class TokenVerifier:
 def _get(url: str, http_client: httpx2.Client | None) -> httpx2.Response:
     headers = {"Accept": "application/json"}
     try:
-        if http_client is not None:
-            return http_client.get(url, headers=headers, timeout=JWKS_TIMEOUT)
+        if http_client is not None:  # never a redirect, even where the caller's client follows them
+            return http_client.get(url, headers=headers, timeout=JWKS_TIMEOUT, follow_redirects=False)
         with httpx2.Client(follow_redirects=False, timeout=JWKS_TIMEOUT) as client:
             return client.get(url, headers=headers)
     except httpx2.TimeoutException as exc:

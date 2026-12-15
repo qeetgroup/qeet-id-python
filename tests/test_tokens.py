@@ -707,3 +707,58 @@ async def test_a_runtime_without_ml_dsa_says_so(
     v = await pq_verifier(kind, Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq")))
     assert await verifies(v, token())
     assert await code_of(lambda: v.verify(pq_token("ML-DSA-65"))) == "unsupported_algorithm"
+
+
+ATTACKER = ec.generate_private_key(ec.SECP256R1())
+
+
+@pytest.mark.parametrize(
+    ("path", "location"),
+    [
+        (EC_SET, "http://api.id.qeet.in/.well-known/jwks.json"),
+        (EC_SET, "https://keys.example/jwks.json"),
+        (DISCOVERY, "http://api.id.qeet.in/.well-known/openid-configuration"),
+        (PQ_SET, "https://keys.example/jwks-pq.json"),
+        (PQ_SET, "http://api.id.qeet.in/.well-known/jwks-pq.json"),
+    ],
+)
+async def test_no_fetch_follows_a_redirect(kind: Kind, clock: Clock, path: str, location: str) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp("ML-DSA-65", "pq"), post_quantum=path != EC_SET)
+    served: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        served.append(str(request.url))
+        if str(request.url) == location:
+            return httpx2.Response(200, json={"keys": [jwk(ATTACKER, "k1")]})
+        if request.url.path == path:
+            return httpx2.Response(302, headers={"Location": location})
+        return issuer.handler(request)
+
+    transport = httpx2.MockTransport(handler)
+    options: dict[str, Any] = {"issuer": ISSUER, "audience": AUDIENCE, "post_quantum": path != EC_SET}
+    if kind == "sync":
+        v: TokenVerifier | AsyncTokenVerifier = TokenVerifier(
+            http_client=httpx2.Client(transport=transport, follow_redirects=True), **options
+        )
+    else:
+        v = AsyncTokenVerifier(http_client=httpx2.AsyncClient(transport=transport, follow_redirects=True), **options)
+    assert await code_of(lambda: v.verify(token(key=ATTACKER))) == "jwks_unavailable"
+    assert location not in served
+
+
+async def test_from_discovery_follows_no_redirect(kind: Kind) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.host == "api.id.qeet.in"
+        return httpx2.Response(302, headers={"Location": "http://evil.example/.well-known/openid-configuration"})
+
+    transport = httpx2.MockTransport(handler)
+    call: Callable[[], Any]
+    if kind == "sync":
+        client = httpx2.Client(transport=transport, follow_redirects=True)
+        call = functools.partial(TokenVerifier.from_discovery, audience=AUDIENCE, http_client=client)
+    else:
+        async_client = httpx2.AsyncClient(transport=transport, follow_redirects=True)
+        call = functools.partial(AsyncTokenVerifier.from_discovery, audience=AUDIENCE, http_client=async_client)
+    with pytest.raises(APIError) as caught:
+        await run(call())
+    assert caught.value.status == 302

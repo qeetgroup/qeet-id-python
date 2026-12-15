@@ -43,6 +43,11 @@ Follows the API as of the 2027.1.0 release.
   hand keep verifying for up to an hour, not indefinitely; then tokens are refused with `jwks_unavailable` until
   the keys can be fetched again.
 
+### Security
+
+- **Token verifiers never follow a redirect** when they fetch discovery or a key set, even with an `http_client`
+  that follows redirects. Such a client could be sent to plain http or another origin, and its keys trusted.
+
 ## [0.2.0] — 2026-11-21
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

@@ -244,8 +244,8 @@ class AsyncTokenVerifier:
 async def _get(url: str, http_client: httpx2.AsyncClient | None) -> httpx2.Response:
     headers = {"Accept": "application/json"}
     try:
-        if http_client is not None:
-            return await http_client.get(url, headers=headers, timeout=JWKS_TIMEOUT)
+        if http_client is not None:  # never a redirect, even where the caller's client follows them
+            return await http_client.get(url, headers=headers, timeout=JWKS_TIMEOUT, follow_redirects=False)
         async with httpx2.AsyncClient(follow_redirects=False, timeout=JWKS_TIMEOUT) as client:
             return await client.get(url, headers=headers)
     except httpx2.TimeoutException as exc:
