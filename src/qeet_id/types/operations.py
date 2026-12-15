@@ -1,4 +1,4 @@
-"""Operations: audit log, analytics, billing, GDPR, email templates, retention, log sinks, rate limits."""
+"""Operations: audit log, analytics, billing, GDPR, email templates, retention, encryption, log sinks, rate limits."""
 
 from typing import Any, Literal, NotRequired, Required, TypedDict
 
@@ -31,6 +31,7 @@ __all__ = [
     "EmailTemplate",
     "EmailTemplateContent",
     "EmailTemplatePreview",
+    "EncryptionKeyPolicy",
     "Entitlements",
     "ErasureRequest",
     "ExportRequest",
@@ -495,6 +496,27 @@ class RetentionPreview(TypedDict):
 
 class RetentionRun(TypedDict):
     purged: int
+
+
+# ---------------------------------------------------------------------------
+# Encryption keys
+
+
+class EncryptionKeyPolicy(TypedDict):
+    """What protects the organization's stored secrets. The data key is the same for every organization."""
+
+    algorithm: str
+    """How stored secrets are sealed, such as ``AES-256-GCM``."""
+    strength_bits: Literal[128, 192, 256] | int
+    custody: Literal["aws_kms", "server_setting"] | str
+    """``aws_kms``: wrapped by a master key in AWS KMS; ``server_setting``: a setting given to the server."""
+    last_rotated_at: str | None
+    """``None`` when the data key hasn't changed since records began."""
+    rotation_days: int
+    backups_kept_days: int
+    """How long a deleted organization's data stays in the backups after it is purged."""
+    purge_after_days: int
+    """How long a deleted organization can be restored before its data is purged."""
 
 
 # ---------------------------------------------------------------------------

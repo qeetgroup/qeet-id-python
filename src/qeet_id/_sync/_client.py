@@ -56,6 +56,7 @@ from qeet_id._sync.resources.operations import (
     AuditLogs,
     Billing,
     EmailTemplates,
+    EncryptionKeys,
     LogSinks,
     RateLimits,
     Retention,
@@ -178,6 +179,7 @@ class QeetID:
         self.gdpr = GDPR(transport)
         self.email_templates = EmailTemplates(transport)
         self.retention = Retention(transport)
+        self.encryption_keys = EncryptionKeys(transport)
         self.log_sinks = LogSinks(transport)
         self.rate_limits = RateLimits(transport)
 

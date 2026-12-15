@@ -518,6 +518,7 @@ ROWS: list[Row] = [
     R("email_templates.send_test", lambda c: c.email_templates.send_test("t1", "invite", draft={"content": EN}), "POST",
       "/v1/organizations/t1/email-templates/invite/test", {"draft": {"content": EN}}),
     R("retention.get", lambda c: c.retention.get("t1"), "GET", "/v1/organizations/t1/retention"),
+    R("encryption_keys.get", lambda c: c.encryption_keys.get("t1"), "GET", "/v1/organizations/t1/encryption-keys"),
     R("retention.update", lambda c: c.retention.update("t1", deleted_users_enabled=True, deleted_users_days=30), "PUT",
       "/v1/organizations/t1/retention", {"deleted_users_enabled": True, "deleted_users_days": 30}),
     R("retention.preview", lambda c: c.retention.preview("t1"), "POST", "/v1/organizations/t1/retention/preview"),

@@ -25,6 +25,7 @@ from qeet_id.types.operations import (
     EmailTemplate,
     EmailTemplateContent,
     EmailTemplatePreview,
+    EncryptionKeyPolicy,
     Entitlements,
     ErasureRequest,
     ExportRequest,
@@ -48,6 +49,7 @@ __all__ = [
     "AsyncAuditLogs",
     "AsyncBilling",
     "AsyncEmailTemplates",
+    "AsyncEncryptionKeys",
     "AsyncGDPR",
     "AsyncGDPRErasures",
     "AsyncGDPRExports",
@@ -508,6 +510,17 @@ class AsyncRetention(AsyncAPIResource):
         """Purge what is due now, ahead of the scheduled run."""
         return await self._request(
             "POST", path("/v1/organizations/{}/retention/run", organization_id), request_options=request_options
+        )
+
+
+class AsyncEncryptionKeys(AsyncAPIResource):
+    """What protects the organization's stored secrets. Not found while key management is off."""
+
+    async def get(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> EncryptionKeyPolicy:
+        return await self._request(
+            "GET", path("/v1/organizations/{}/encryption-keys", organization_id), request_options=request_options
         )
 
 

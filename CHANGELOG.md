@@ -32,6 +32,8 @@ Follows the API as of the 2027.1.0 release.
 - `sync_interval_minutes` on `ldap_connections.create` and `update`, and on `LDAPConnection`.
 - `ended_reason` and `sign_in_grace_until` on `Subscription`; `required_plans` on `Entitlements`; `preheader` on
   `EmailTemplatePreview`.
+- `encryption_keys.get(organization_id)`: what protects the organization's stored secrets (`EncryptionKeyPolicy`), where
+  the API has key management on.
 
 ### Changed
 

@@ -26,6 +26,7 @@ from qeet_id.types.operations import (
     EmailTemplate,
     EmailTemplateContent,
     EmailTemplatePreview,
+    EncryptionKeyPolicy,
     Entitlements,
     ErasureRequest,
     ExportRequest,
@@ -50,6 +51,7 @@ __all__ = [
     "AuditLogs",
     "Billing",
     "EmailTemplates",
+    "EncryptionKeys",
     "GDPRErasures",
     "GDPRExports",
     "LogSinks",
@@ -497,6 +499,15 @@ class Retention(APIResource):
         """Purge what is due now, ahead of the scheduled run."""
         return self._request(
             "POST", path("/v1/organizations/{}/retention/run", organization_id), request_options=request_options
+        )
+
+
+class EncryptionKeys(APIResource):
+    """What protects the organization's stored secrets. Not found while key management is off."""
+
+    def get(self, organization_id: str, /, *, request_options: RequestOptions | None = None) -> EncryptionKeyPolicy:
+        return self._request(
+            "GET", path("/v1/organizations/{}/encryption-keys", organization_id), request_options=request_options
         )
 
 

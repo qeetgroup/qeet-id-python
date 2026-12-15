@@ -9,6 +9,12 @@ writes tests/contract/openapi.json. For every operation: its method and path,
 whether an API key may call it, its query parameters, whether it honours
 Idempotency-Key, its request body's content types and fields, and the fields of
 its success response.
+
+A third ref lays the operations only it has over the second's, such as a
+feature branch's new routes over a release; ``source`` records both and lists
+the operations it added:
+
+    uv run --with pyyaml python scripts/snapshot_contract.py /path/to/qeet-id-server origin/release/2027.1.0 feat/x
 """
 
 import json
@@ -106,6 +112,22 @@ def event_catalogue(events_go: str) -> list[str]:
     return re.findall(r'^\s*\{"([a-z_.]+)",', block, flags=re.MULTILINE)
 
 
+def short_commit(server: str, ref: str) -> str:
+    """``ref``'s abbreviated commit."""
+    return subprocess.run(
+        ["git", "-C", server, "rev-parse", "--short", ref], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def all_operations(server: str, ref: str) -> list[dict[str, Any]]:
+    """Every operation of the five documents at ``ref``."""
+    ops = []
+    for name in DOCUMENTS:
+        doc = yaml.safe_load(git_show(server, ref, f"api/openapi/{name}.yaml"))
+        ops += operations(doc, name)
+    return ops
+
+
 def main() -> int:
     """Write the snapshot."""
     if len(sys.argv) < 2:
@@ -113,17 +135,23 @@ def main() -> int:
         return 2
     server = sys.argv[1]
     ref = sys.argv[2] if len(sys.argv) > 2 else "origin/develop"
-    commit = subprocess.run(
-        ["git", "-C", server, "rev-parse", "--short", ref], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    ops = []
-    for name in DOCUMENTS:
-        doc = yaml.safe_load(git_show(server, ref, f"api/openapi/{name}.yaml"))
-        ops += operations(doc, name)
+    commit = short_commit(server, ref)
+    ops = all_operations(server, ref)
+    source: dict[str, Any] = {"ref": ref, "commit": commit}
+    if len(sys.argv) > 3:
+        overlay = sys.argv[3]
+        known = {(op["method"], op["path"]) for op in ops}
+        added = [op for op in all_operations(server, overlay) if (op["method"], op["path"]) not in known]
+        ops += added
+        source["overlay"] = {
+            "ref": overlay,
+            "commit": short_commit(server, overlay),
+            "added": sorted(f"{op['method']} {op['path']}" for op in added),
+        }
     snapshot = {
         "description": "The API contract the SDK is tested against: scripts/snapshot_contract.py over "
         "qeet-id-server's api/openapi/*.yaml and webhook event catalogue. Regenerate it; don't edit it.",
-        "source": {"ref": ref, "commit": commit},
+        "source": source,
         "webhook_events": event_catalogue(git_show(server, ref, "internal/developer/webhook/events.go")),
         "operations": sorted(ops, key=lambda op: (op["path"], op["method"])),
     }
