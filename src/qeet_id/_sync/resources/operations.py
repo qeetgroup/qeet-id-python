@@ -398,7 +398,7 @@ class EmailTemplates(APIResource):
         request_options: RequestOptions | None = None,
         **content: Unpack[EmailTemplateContent],
     ) -> EmailTemplate:
-        """Save the organization's override of a template."""
+        """Save the organization's own version of a template: its words, translations and default language."""
         return self._request(
             "PUT",
             path("/v1/organizations/{}/email-templates/{}", organization_id, key),
@@ -427,7 +427,7 @@ class EmailTemplates(APIResource):
         draft: EmailTemplateContent | None = None,
         request_options: RequestOptions | None = None,
     ) -> EmailTemplatePreview:
-        """Render a template with ``vars``, or render unsaved ``draft`` content. Sends nothing."""
+        """Render a template as it is sent, or unsaved ``draft`` words, with sample values. Sends nothing."""
         body = {"vars": vars, "locale": locale, "draft": draft}
         return self._request(
             "POST",

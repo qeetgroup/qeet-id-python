@@ -320,6 +320,8 @@ class AuthPolicyUpdateParams(TypedDict, total=False):
     """``None``: the platform default."""
     lockout_window_minutes: int | None
     lockout_duration_minutes: int | None
+    sign_up_email_verification: Literal["strict", "soft"]
+    """``strict`` (default): no hosted sign-in until the emailed link is followed; ``soft``: sign in at once."""
 
 
 class AuthPolicy(AuthPolicyUpdateParams, total=False):

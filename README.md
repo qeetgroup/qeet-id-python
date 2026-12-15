@@ -155,6 +155,16 @@ page = client.audit_logs.list(organization_id, action="user.deleted", from_="202
 client.webhooks.update(organization_id, webhook_id, events=["user.created", "user.deleted"])
 rotated = client.webhooks.rotate_secret(organization_id, webhook_id)
 secrets = client.secrets.list(organization_id)  # ListResult: iterate it; secrets.truncated says if the API capped it
+client.email_templates.update(
+    organization_id,
+    "invite",
+    content={
+        "subject": "Join {{organization_name}}",
+        "heading": "You're invited",
+        "message": "{{inviter_name}} invited you to {{organization_name}}.",
+        "button_text": "Join",
+    },
+)
 ```
 
 A field named after a Python keyword takes a trailing underscore and is sent without it: `from_` is `from`.
