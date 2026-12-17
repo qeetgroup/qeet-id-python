@@ -7,12 +7,13 @@ from typing import TYPE_CHECKING, Protocol
 
 from qeet_id._errors import APIError
 from qeet_id._request import Request
-from qeet_id._sync._compat import Lock
+from qeet_id._sync._compat import Lock, run_sync
+from qeet_id.workload import IdentityTokenSource
 
 if TYPE_CHECKING:
     from qeet_id._sync._transport import Transport
 
-__all__ = ["APIKeyAuth", "ClientCredentialsAuth", "Credential"]
+__all__ = ["APIKeyAuth", "ClientCredentialsAuth", "Credential", "WorkloadIdentityAuth"]
 
 TOKEN_REFRESH_MARGIN = 60.0
 """A cached token is replaced this many seconds before it expires (or halfway through a shorter life)."""
@@ -111,3 +112,75 @@ class ClientCredentialsAuth:
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(client_id={self._client_id!r}, client_secret='***')"
+
+
+class WorkloadIdentityAuth:
+    """``Authorization: Bearer <token>``, a service principal's token got by swapping the workload's own token.
+
+    Workload identity federation: at first use, and shortly before the token
+    expires, the identity source gives a fresh workload token, which is
+    exchanged at ``POST /v1/oauth/token`` under the trust source; concurrent
+    callers share one exchange. The exchange is never retried (a trust source
+    may take each token once). A request the API refuses with 401 drops the
+    cached token.
+    """
+
+    __slots__ = ("_expires_at", "_identity_token", "_lock", "_scope", "_token", "_trust_source_id")
+
+    def __init__(self, trust_source_id: str, identity_token: IdentityTokenSource, scope: str | None = None) -> None:
+        self._trust_source_id = trust_source_id
+        self._identity_token = identity_token
+        self._scope = scope
+        self._token: str | None = None
+        self._expires_at = 0.0
+        self._lock = Lock()
+
+    def _fresh(self) -> str | None:
+        if self._token is not None and monotonic() < self._expires_at:
+            return self._token
+        return None
+
+    def authorization(self, transport: "Transport") -> str:
+        """The cached token, exchanging a fresh workload token when there is none or it is about to expire."""
+        token = self._fresh()
+        if token is not None:
+            return token
+        with self._lock:
+            token = self._fresh()
+            if token is not None:
+                return token
+            subject_token = run_sync(self._identity_token)
+            received = monotonic()
+            body = transport.request(
+                Request(
+                    method="POST",
+                    path="/v1/oauth/token",
+                    form={
+                        "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                        "subject_token": subject_token,
+                        "audience": self._trust_source_id,
+                        "scope": self._scope,
+                    },
+                    authenticate=False,
+                )
+            )
+            access_token = body.get("access_token") if isinstance(body, dict) else None
+            if not isinstance(access_token, str) or not access_token:
+                raise APIError(
+                    "The token endpoint answered without an access_token.", status=200, code="invalid_response"
+                )
+            expires_in = body.get("expires_in")
+            lifetime = float(expires_in) if isinstance(expires_in, int | float) and expires_in > 0 else 0.0
+            self._token = f"Bearer {access_token}"
+            # Replace it a minute early, or a quarter of a short life early.
+            self._expires_at = received + lifetime - min(TOKEN_REFRESH_MARGIN, math.floor(lifetime / 4))
+            return self._token
+
+    def invalidate(self, authorization: str) -> None:
+        """Drop the cached token if it is the one the API refused."""
+        if self._token == authorization:
+            self._token = None
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(trust_source_id={self._trust_source_id!r})"
