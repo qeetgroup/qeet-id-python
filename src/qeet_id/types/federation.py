@@ -1,6 +1,6 @@
 """Federation: OAuth, applications, service principals, SAML, LDAP, SCIM, social sign-in, admin portal."""
 
-from typing import Literal, NotRequired, Required, TypedDict
+from typing import Any, Literal, NotRequired, Required, TypedDict
 
 from qeet_id._claims import AccessTokenActor
 
