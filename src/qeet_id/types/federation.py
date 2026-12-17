@@ -147,6 +147,8 @@ class Introspection(TypedDict, total=False):
     agent_id: str
     act: dict[str, Any]
     """RFC 8693: the party acting for the subject, ``{"sub": …}``."""
+    test_organization: bool
+    """``True`` on a token of a test organization; absent for any other organization."""
 
 
 class OAuthGrant(TypedDict):
