@@ -333,14 +333,20 @@ class AsyncOAuth(AsyncAPIResource):
         client_id: str,
         client_secret: str,
         token_type_hint: str | None = None,
+        explain: bool = False,
         request_options: RequestOptions | None = None,
     ) -> Introspection:
         """RFC 7662: whether a token is active, and its claims, as a confidential application sees it.
 
         Introspection is the authoritative answer on revocation: use it where a revoked
         session must stop working at once, rather than verifying the token offline.
+        ``explain=True`` adds ``delegation``, the token's delegation chain explained hop by hop.
         """
-        form: dict[str, str | None] = {"token": token, "token_type_hint": token_type_hint}
+        form: dict[str, str | None] = {
+            "token": token,
+            "token_type_hint": token_type_hint,
+            "explain": "true" if explain else None,
+        }
         auth = _client(form, client_id, client_secret, confidential=True)
         return await self._request(
             "POST",

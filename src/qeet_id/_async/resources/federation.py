@@ -19,6 +19,9 @@ from qeet_id.types.federation import (
     ApplicationSecret,
     ApplicationUpdateParams,
     ConnectionTestResult,
+    DelegationExplanation,
+    DelegationPolicy,
+    DelegationPolicyParams,
     LDAPAuthenticationResult,
     LDAPConnection,
     LDAPConnectionCreateParams,
@@ -56,6 +59,7 @@ from qeet_id.types.federation import (
 __all__ = [
     "AsyncAdminPortalLinks",
     "AsyncApplications",
+    "AsyncDelegation",
     "AsyncLDAPConnections",
     "AsyncOAuthResources",
     "AsyncSAMLConnections",
@@ -106,15 +110,55 @@ class AsyncOAuthResources(AsyncAPIResource):
         )
 
 
+class AsyncDelegation(AsyncAPIResource):
+    """The organization's ceilings on delegation by token exchange, and explanations of delegated tokens."""
+
+    async def get_policy(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> DelegationPolicy:
+        """The policy, or the default when the organization set none."""
+        return await self._request(
+            "GET", path("/v1/organizations/{}/oidc/delegation-policy", organization_id), request_options=request_options
+        )
+
+    async def set_policy(
+        self,
+        organization_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **params: Unpack[DelegationPolicyParams],
+    ) -> DelegationPolicy:
+        """Replace the policy. Needs ``connection.write``, a recent step-up and a plan with token exchange."""
+        return await self._request(
+            "PUT",
+            path("/v1/organizations/{}/oidc/delegation-policy", organization_id),
+            json=dict(params),
+            request_options=request_options,
+        )
+
+    async def explain(
+        self, organization_id: str, token_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> DelegationExplanation:
+        """Explain one delegated token by its jti (an audit event's ``token_id``). Needs ``audit.read``."""
+        return await self._request(
+            "GET",
+            path("/v1/organizations/{}/oidc/delegations/{}", organization_id, token_id),
+            request_options=request_options,
+        )
+
+
 class AsyncApplications(AsyncAPIResource):
     """Applications (OAuth / OpenID Connect clients) and the resources they may ask tokens for."""
 
-    __slots__ = ("resources",)
+    __slots__ = ("delegation", "resources")
 
     def __init__(self, transport: AsyncTransport) -> None:
         super().__init__(transport)
         self.resources = AsyncOAuthResources(transport)
         """RFC 8707 resources."""
+        self.delegation = AsyncDelegation(transport)
+        """The delegation policy, and explanations of delegated tokens."""
 
     async def create(
         self,
