@@ -42,7 +42,7 @@ from qeet_id._async.resources.identity import (
     AsyncDomains,
     AsyncGroups,
     AsyncInvitations,
-    AsyncTenants,
+    AsyncOrganizations,
     AsyncUsers,
 )
 from qeet_id._async.resources.oauth import AsyncOAuth
@@ -51,6 +51,7 @@ from qeet_id._async.resources.operations import (
     AsyncAuditLogs,
     AsyncBilling,
     AsyncEmailTemplates,
+    AsyncEncryptionKeys,
     AsyncGDPR,
     AsyncLogSinks,
     AsyncRateLimits,
@@ -132,8 +133,8 @@ class AsyncQeetID:
         )
         transport = self._transport
 
-        # Identity: the organisation, its people and groups.
-        self.tenants = AsyncTenants(transport)
+        # Identity: the organization, its people and groups.
+        self.organizations = AsyncOrganizations(transport)
         self.domains = AsyncDomains(transport)
         self.users = AsyncUsers(transport)
         self.groups = AsyncGroups(transport)
@@ -177,6 +178,7 @@ class AsyncQeetID:
         self.gdpr = AsyncGDPR(transport)
         self.email_templates = AsyncEmailTemplates(transport)
         self.retention = AsyncRetention(transport)
+        self.encryption_keys = AsyncEncryptionKeys(transport)
         self.log_sinks = AsyncLogSinks(transport)
         self.rate_limits = AsyncRateLimits(transport)
 

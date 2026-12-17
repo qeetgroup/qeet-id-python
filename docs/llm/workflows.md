@@ -49,14 +49,17 @@ generated sync method returns `Page[T]`). A route answering `{items, truncated?}
 ## Refresh the contract snapshot
 
 ```bash
-uv run --with pyyaml python scripts/snapshot_contract.py /path/to/qeet-id-server origin/main
+uv run --with pyyaml python scripts/snapshot_contract.py /path/to/qeet-id-server origin/develop
 make test    # a request the contract no longer allows fails here
 ```
+
+A third ref adds the operations only it has, for a feature branch whose server routes aren't in the base ref yet
+(`... origin/release/2027.1.0 feat/key-management`); `source.overlay` lists them. Refresh from one ref once they meet.
 
 ## Recapture the webhook fixtures
 
 ```bash
-scripts/capture_webhook_fixtures.sh /path/to/qeet-id-server origin/main > tests/fixtures/webhook_deliveries.json
+scripts/capture_webhook_fixtures.sh /path/to/qeet-id-server origin/develop > tests/fixtures/webhook_deliveries.json
 ```
 
 Needs Go. It runs the server's own `deliver` and `sign`, copied from the ref, against a local receiver.

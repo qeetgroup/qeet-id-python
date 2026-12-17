@@ -1,5 +1,5 @@
 # qeet-id-python — repository context metadata (Level 2).
-# Inherits qeetgroup/qeet-context (L0) and qeetgroup/qeet-id-context (L1).
+# Inherits qeetgroup/qeet-context (L0) and qeetgroup/qeet-id-files (L1).
 
 schema_version: 1
 
@@ -7,7 +7,7 @@ context: {type: repository, level: L2, canonical: true, last_verified: "2026-11-
 
 inheritance:
   organization: {repository: qeetgroup/qeet-context, level: L0}
-  product:      {repository: qeetgroup/qeet-id-context, level: L1}
+  product:      {repository: qeetgroup/qeet-id-files, level: L1}
 
 repository:
   name: qeet-id-python
@@ -27,7 +27,7 @@ runtime:
   type_check: mypy --strict
   runtime_deps: [httpx2, anyio, cryptography]
 
-module: {name: qeet-id, import: qeet_id, version: "0.1.0"}  # raised by hand in the PR into main
+module: {name: qeet-id, import: qeet_id, version: "0.2.0"}  # raised by hand in the PR into main
 
 architecture:
   clients: [QeetID, AsyncQeetID]       # one core; async is the source, sync generated (ADR-0001)
@@ -36,14 +36,14 @@ architecture:
   wire_types: TypedDict                # the API's field names; bodies as Unpack keyword arguments (ADR-0004)
   error_style: raise                   # QeetIDError hierarchy
   retries: retry-safe-only             # ADR-0005
-  jwt: cryptography                    # ES256, no JWT library (ADR-0006)
+  jwt: cryptography                    # ES256 and ML-DSA, no JWT library (ADR-0006)
   oauth_client_auth: client_secret_basic  # form-encoded first (ADR-0007)
   shared: [src/qeet_id/_errors.py, src/qeet_id/_retry.py, src/qeet_id/_request.py, src/qeet_id/_pagination.py, src/qeet_id/_jwt.py, src/qeet_id/webhooks.py]
 
 contracts:
   consumes:
     api: qeet-id-server
-    documents: [api/openapi/auth.yaml, api/openapi/management.yaml, api/openapi/federation.yaml, api/openapi/developer.yaml, api/openapi/operations.yaml]
+    documents: [api/openapi/identity.yaml, api/openapi/access.yaml, api/openapi/federation.yaml, api/openapi/developer.yaml, api/openapi/operations.yaml]
     snapshot: tests/contract/openapi.json   # scripts/snapshot_contract.py
     tiebreaker: internal/ handlers
     base_url: https://api.id.qeet.in
@@ -55,7 +55,8 @@ defaults:
   max_retries: 2
   retry_backoff: 0.5s doubling to 8s, equal jitter; Retry-After honoured up to 60s
   webhook_tolerance_seconds: 300
-  jwks_cache_ttl_seconds: 300
+  jwks_cache_ttl_seconds: 300             # without Cache-Control max-age; else max-age, 30 to 3600
+  jwks_max_age_seconds: 3600
   jwks_refresh_cooldown_seconds: 30
   token_leeway_seconds: 30
   client_credentials_refresh_margin_seconds: 60
