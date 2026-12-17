@@ -42,6 +42,11 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
   `pending_approval`, `approved_at`, `approved_by` and `last_used_at`.
 - **Sign-in by phone.** `auth_policies.get_phone_sign_in` and `auth_policies.update_phone_sign_in` read and replace an
   organization's sign-in by SMS or WhatsApp (`PhoneSignInSettings`); second-factor types include `"whatsapp"`.
+- Dormant-admin and grant-spike alerts: `audit_logs.anomalies.get_privilege_alert_settings` and
+  `update_privilege_alert_settings` (`PrivilegeAlertSettings`, `PrivilegeAlertSettingsUpdateParams`), and
+  `audit_logs.anomalies.suspend`, which suspends the account an anomaly is about and resolves it
+  (`AnomalySuspension`). `AuditAnomaly` gains `details` and `resolution`, and the reasons `dormant_admin`,
+  `admin_reactivated` and `grant_spike`.
 
 ### Changed
 
