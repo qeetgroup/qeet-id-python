@@ -31,6 +31,7 @@ from qeet_id.types.access import (
     IPRuleList,
     Permission,
     PermissionDecision,
+    PhoneSignInSettings,
     RelationDecision,
     RelationGraph,
     RelationObject,
@@ -478,6 +479,30 @@ class AuthPolicies(APIResource):
         """How the organization's people sign in: who would be locked out by turning a method off."""
         return self._request(
             "GET", path("/v1/organizations/{}/auth-policy/usage", organization_id), request_options=request_options
+        )
+
+    def get_phone_sign_in(
+        self, organization_id: str, /, *, request_options: RequestOptions | None = None
+    ) -> PhoneSignInSettings:
+        """The organization's sign-in by phone: on or off, its channels and countries."""
+        return self._request(
+            "GET", path("/v1/organizations/{}/phone-sign-in", organization_id), request_options=request_options
+        )
+
+    def update_phone_sign_in(
+        self,
+        organization_id: str,
+        /,
+        *,
+        request_options: RequestOptions | None = None,
+        **settings: Unpack[PhoneSignInSettings],
+    ) -> PhoneSignInSettings:
+        """Replace the phone sign-in settings. Switching it on needs a plan with phone sign-in."""
+        return self._request(
+            "PUT",
+            path("/v1/organizations/{}/phone-sign-in", organization_id),
+            json=settings,
+            request_options=request_options,
         )
 
 

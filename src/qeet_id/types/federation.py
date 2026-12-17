@@ -978,7 +978,7 @@ class TokenPair(TypedDict):
 class MfaFactor(TypedDict):
     """A second factor the person may complete a challenge with."""
 
-    type: Literal["totp", "recovery_code", "email", "sms", "passkey", "push"] | str
+    type: Literal["totp", "recovery_code", "email", "sms", "whatsapp", "passkey", "push"] | str
     id: NotRequired[str]
     """An email or SMS factor's id."""
     destination: NotRequired[str]

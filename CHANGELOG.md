@@ -40,6 +40,8 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 - **Self-registered applications:** `applications.approve`, `applications.get_self_registration_policy` and
   `applications.set_self_registration_policy`; `Application` gains `registration`, `external_client_id`, `verified`,
   `pending_approval`, `approved_at`, `approved_by` and `last_used_at`.
+- **Sign-in by phone.** `auth_policies.get_phone_sign_in` and `auth_policies.update_phone_sign_in` read and replace an
+  organization's sign-in by SMS or WhatsApp (`PhoneSignInSettings`); second-factor types include `"whatsapp"`.
 
 ### Changed
 
