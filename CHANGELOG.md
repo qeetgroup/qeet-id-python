@@ -32,6 +32,14 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
   `rules` (list, create, get, update, delete).
 - The contract snapshot carries the workload identity operations from the server's
   `feat/workload-identity-federation` branch; regenerate it from `origin/develop` once that lands.
+- **`qeet_id.mcp`:** `protected_resource_metadata` (RFC 9728), `www_authenticate` (RFC 6750 §3, RFC 9728 §5.1) and
+  `challenge_for`, which turns a token guard's or verifier's refusal into the status and `WWW-Authenticate` header MCP
+  clients follow.
+- **`oauth.register_client`:** RFC 7591 registration of a public client, without the API key and never retried; its
+  refusals are `OAuthError`s `invalid_redirect_uri` and `invalid_client_metadata`.
+- **Self-registered applications:** `applications.approve`, `applications.get_self_registration_policy` and
+  `applications.set_self_registration_policy`; `Application` gains `registration`, `external_client_id`, `verified`,
+  `pending_approval`, `approved_at`, `approved_by` and `last_used_at`.
 
 ### Changed
 

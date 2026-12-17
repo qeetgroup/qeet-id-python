@@ -9,6 +9,7 @@ import httpx2
 import pytest
 
 import qeet_id
+import qeet_id.mcp
 import qeet_id.tokens
 import qeet_id.types
 import qeet_id.webhooks
@@ -16,7 +17,7 @@ from qeet_id import QeetIDError
 
 from .conftest import Kind, MockAPI, run
 
-PUBLIC_MODULES = [qeet_id, qeet_id.types, qeet_id.webhooks, qeet_id.tokens]
+PUBLIC_MODULES = [qeet_id, qeet_id.types, qeet_id.webhooks, qeet_id.tokens, qeet_id.mcp]
 
 
 @pytest.mark.parametrize("module", PUBLIC_MODULES, ids=lambda m: m.__name__)

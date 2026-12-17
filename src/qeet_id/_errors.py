@@ -227,8 +227,10 @@ OAuthErrorCode = Literal[
     "slow_down",
     "access_denied",
     "expired_token",
+    "invalid_redirect_uri",
+    "invalid_client_metadata",
 ]
-"""The RFC 6749 §5.2, RFC 7009, RFC 8628 §3.5 and RFC 8707 error codes the OAuth endpoints answer with."""
+"""The RFC 6749 §5.2, RFC 7009, RFC 7591 §3.2.2, RFC 8628 §3.5 and RFC 8707 error codes of the OAuth endpoints."""
 
 
 class OAuthError(APIError):
