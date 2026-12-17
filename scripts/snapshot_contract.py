@@ -140,13 +140,26 @@ def main() -> int:
     source: dict[str, Any] = {"ref": ref, "commit": commit}
     if len(sys.argv) > 3:
         overlay = sys.argv[3]
-        known = {(op["method"], op["path"]) for op in ops}
-        added = [op for op in all_operations(server, overlay) if (op["method"], op["path"]) not in known]
+        known = {(op["method"], op["path"]): op for op in ops}
+        extra = all_operations(server, overlay)
+        added = [op for op in extra if (op["method"], op["path"]) not in known]
         ops += added
+        # An operation both refs have takes the overlay's body fields too: a feature branch can add a
+        # field to an existing route, as workload identity federation adds audience to the token endpoint.
+        widened = []
+        for op in extra:
+            base_op = known.get((op["method"], op["path"]))
+            if base_op is None or not op.get("body") or not base_op.get("body"):
+                continue
+            more = sorted(set(op["body"]["fields"]) - set(base_op["body"]["fields"]))
+            if more:
+                base_op["body"]["fields"] = sorted(set(base_op["body"]["fields"]) | set(more))
+                widened += [f"{op['method']} {op['path']}: {field}" for field in more]
         source["overlay"] = {
             "ref": overlay,
             "commit": short_commit(server, overlay),
             "added": sorted(f"{op['method']} {op['path']}" for op in added),
+            "widened": sorted(widened),
         }
     snapshot = {
         "description": "The API contract the SDK is tested against: scripts/snapshot_contract.py over "
