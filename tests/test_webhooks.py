@@ -188,7 +188,7 @@ def test_signing_matches_the_server() -> None:
 
 
 def test_the_catalogue_and_headers() -> None:
-    assert len(WEBHOOK_EVENT_TYPES) == len(set(WEBHOOK_EVENT_TYPES)) == 46
+    assert len(WEBHOOK_EVENT_TYPES) == len(set(WEBHOOK_EVENT_TYPES)) == 50
     assert "user.created" in WEBHOOK_EVENT_TYPES
     assert TEST_WEBHOOK_EVENT not in WEBHOOK_EVENT_TYPES
     assert WEBHOOK_HEADERS["signature"] == "X-Qeet-Signature"

@@ -8,6 +8,10 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 
 ### Added
 
+- **Webhook events for account rights and consent.** `WebhookEventType` names `user.erased` (an account erased
+  at its owner's request), `consent.withdrawn` (a person withdrew an application's access), and
+  `consent.purpose_granted` and `consent.purpose_withdrawn` (a person answered a consent purpose), as the API now
+  sends them.
 - **Test organizations:** `client.organizations.test_organizations.list(organization_id)` and
   `.get(organization_id, test_organization_id)`, and `Organization["parent_organization_id"]`, set only on a test
   organization. Creating, joining, resetting and deleting one refuse API keys, so they aren't wrapped.
