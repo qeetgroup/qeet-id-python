@@ -59,3 +59,19 @@ library (PyJWT, jwcrypto, joserfc, Authlib) reads AKP keys.
   `no-cache` count as 0), and five minutes without one; an unknown `kid` refreshes at most every 30 seconds,
   then fails; through an outage the keys in hand verify for at most an hour after they were fetched, so a key
   retired early stops verifying within the hour at worst. The other SDKs do the same.
+
+## Amendment: the organization (December 2026)
+
+Every organization's tokens share one issuer. A token requested for a registered resource names it as the only
+audience, and a resource is registered in one organization only, but a token requested without one (a service
+principal's always: client credentials take no resource) has the platform audience `qeet-id` in every organization.
+A verifier for that audience that checks only `iss` and `aud` accepts another organization's token.
+
+- **`organization_id`**, an ID or a list, on both verifiers and their `from_discovery`. The token's `organization_id`
+  must be a string exactly equal to one of them, checked after `aud`; another, a missing or empty one, or one that
+  isn't a string is refused with `invalid_organization`. No case folding or trimming: the server issues lowercase
+  UUIDs. An empty ID or list is a `ValueError`, never "any organization".
+- **Opt-in, and passed everywhere:** every documented example passes it, and `examples/protect_an_api.py` requires
+  it. The Node (`organizationId`) and Go (`jwt.WithOrganizations`) SDKs do the same, so the contract stays one.
+- **Runner-up: required.** Safer by default, but a verifier for a registered resource is already held to one
+  organization, and it would differ from the other SDKs.

@@ -25,6 +25,7 @@ from qeet_id._jwt import (
     cache_ttl,
     check_audiences,
     check_claims,
+    check_organizations,
     parse_jwks,
     parse_token,
     verify_signature,
@@ -38,21 +39,30 @@ class AsyncTokenVerifier:
 
     Checks the signature against the issuer's keys (ES256, or ML-DSA-65 or
     ML-DSA-87 for an application that chose it, with ``post_quantum``), each
-    key in its own algorithm, and ``iss``, ``aud``, ``exp``, ``nbf`` and
-    ``iat`` with ``leeway`` seconds of clock tolerance.
+    key in its own algorithm, ``iss``, ``aud``, ``exp``, ``nbf`` and ``iat``
+    with ``leeway`` seconds of clock tolerance, and with ``organization_id``
+    the token's ``organization_id``.
     The keys are cached for the key set's ``Cache-Control`` ``max-age``, at most
     an hour (five minutes without one); a token naming an unknown ``kid`` (a
     rotated-in key) refetches them at most every 30 seconds; if the issuer
     can't be reached, the keys in hand keep verifying for up to an hour after
     they were fetched. Create one per process and share it::
 
-        verifier = await AsyncTokenVerifier.from_discovery(audience="https://api.brightleaffoods.in")
+        verifier = await AsyncTokenVerifier.from_discovery(
+            audience="https://api.brightleaffoods.in",
+            organization_id=os.environ["QEET_ID_ORGANIZATION_ID"],  # your organization's ID
+        )
         claims = await verifier.verify(bearer_token)
 
     Args:
         issuer: The issuer tokens must carry in ``iss``: the ``issuer`` of the discovery document.
         audience: The audience ``aud`` must include: the platform audience, or your service's
             RFC 8707 resource identifier. Any one of a list will do. Required.
+        organization_id: Your organization's ID, or a list of the organizations your API serves: the token's
+            ``organization_id`` must be exactly one of them, or it is refused with ``invalid_organization``.
+            Pass it: every organization's tokens share one issuer, and tokens issued without a resource (a
+            service principal's always) share the audience ``qeet-id``, so without it another organization's
+            token is accepted.
         jwks_url: The JWKS document. Default ``{base_url}/.well-known/jwks.json``. With ``post_quantum`` and
             no ``jwks_url``, the key set is the one the issuer's discovery document names at each refresh.
         base_url: The API, used when ``jwks_url`` isn't given. Default ``https://api.id.qeet.in``.
@@ -66,7 +76,8 @@ class AsyncTokenVerifier:
             is refused with ``unsupported_algorithm``.
 
     Raises:
-        ValueError: without an issuer or audience, or with a URL that isn't https.
+        ValueError: without an issuer or audience, with an empty ``organization_id``, or with a URL that
+            isn't https.
     """
 
     __slots__ = (
@@ -83,6 +94,7 @@ class AsyncTokenVerifier:
         "issuer",
         "jwks_url",
         "leeway",
+        "organization_ids",
     )
 
     def __init__(
@@ -90,6 +102,7 @@ class AsyncTokenVerifier:
         *,
         issuer: str,
         audience: str | Sequence[str],
+        organization_id: str | Sequence[str] | None = None,
         jwks_url: str | None = None,
         base_url: str = DEFAULT_BASE_URL,
         leeway: float = DEFAULT_LEEWAY,
@@ -102,6 +115,7 @@ class AsyncTokenVerifier:
             raise ValueError("leeway must be a number of seconds, 0 or more.")
         self.issuer = issuer
         self.audiences = check_audiences(audience)
+        self.organization_ids = check_organizations(organization_id)
         self.leeway = float(leeway)
         base = normalize_base_url(base_url)
         self.jwks_url = (
@@ -122,6 +136,7 @@ class AsyncTokenVerifier:
         cls,
         *,
         audience: str | Sequence[str],
+        organization_id: str | Sequence[str] | None = None,
         base_url: str = DEFAULT_BASE_URL,
         leeway: float = DEFAULT_LEEWAY,
         http_client: httpx2.AsyncClient | None = None,
@@ -137,8 +152,8 @@ class AsyncTokenVerifier:
         Raises:
             NetworkError: when the discovery document can't be fetched.
             APIError: when the answer isn't a discovery document.
-            ValueError: when ``audience`` is missing, ``jwks_uri`` isn't https, or with ``post_quantum``,
-                ``pq_jwks_uri`` isn't https on ``jwks_uri``'s origin.
+            ValueError: when ``audience`` is missing, ``organization_id`` is empty, ``jwks_uri`` isn't https, or
+                with ``post_quantum``, ``pq_jwks_uri`` isn't https on ``jwks_uri``'s origin.
         """
         url = normalize_base_url(base_url) + "/.well-known/openid-configuration"
         response = await _get(url, http_client)
@@ -153,10 +168,18 @@ class AsyncTokenVerifier:
                 headers=response.headers,
             )
         if not post_quantum:
-            return cls(issuer=issuer, audience=audience, jwks_url=jwks_uri, leeway=leeway, http_client=http_client)
+            return cls(
+                issuer=issuer,
+                audience=audience,
+                organization_id=organization_id,
+                jwks_url=jwks_uri,
+                leeway=leeway,
+                http_client=http_client,
+            )
         verifier = cls(
             issuer=issuer,
             audience=audience,
+            organization_id=organization_id,
             base_url=base_url,
             leeway=leeway,
             http_client=http_client,
@@ -172,13 +195,18 @@ class AsyncTokenVerifier:
             TokenVerificationError: when the token isn't one this verifier accepts. Treat the caller as
                 unauthenticated. ``code`` says why: ``malformed_token``, ``unsupported_algorithm``,
                 ``unknown_key``, ``invalid_signature``, ``token_expired``, ``token_not_yet_valid``,
-                ``invalid_issuer``, ``invalid_audience`` or ``jwks_unavailable``.
+                ``invalid_issuer``, ``invalid_audience``, ``invalid_organization`` or ``jwks_unavailable``.
         """
         parsed = parse_token(token, self._algorithms)
         key = await self._key(parsed.kid)
         verify_signature(key, parsed)
         return check_claims(
-            parsed.payload, issuer=self.issuer, audiences=self.audiences, leeway=self.leeway, now=time.time()
+            parsed.payload,
+            issuer=self.issuer,
+            audiences=self.audiences,
+            organizations=self.organization_ids,
+            leeway=self.leeway,
+            now=time.time(),
         )
 
     async def _key(self, kid: str) -> VerificationKey:

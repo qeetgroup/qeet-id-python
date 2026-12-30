@@ -42,6 +42,7 @@ __all__ = [
     "cache_ttl",
     "check_audiences",
     "check_claims",
+    "check_organizations",
     "parse_jwks",
     "parse_token",
     "verify_signature",
@@ -185,13 +186,21 @@ def _number(value: object) -> float | None:
 
 
 def check_claims(
-    payload: bytes, *, issuer: str, audiences: Sequence[str], leeway: float, now: float
+    payload: bytes,
+    *,
+    issuer: str,
+    audiences: Sequence[str],
+    organizations: Sequence[str] | None,
+    leeway: float,
+    now: float,
 ) -> AccessTokenClaims:
-    """Check ``exp``, ``nbf``, ``iat``, ``iss``, ``aud`` and ``sub``, and return the claims.
+    """Check ``exp``, ``nbf``, ``iat``, ``iss``, ``aud``, ``organization_id`` and ``sub``, and return the claims.
+
+    ``organization_id`` is checked only when ``organizations`` is given: it must be exactly one of them.
 
     Raises:
         TokenVerificationError: ``malformed_token``, ``token_expired``, ``token_not_yet_valid``,
-            ``invalid_issuer`` or ``invalid_audience``.
+            ``invalid_issuer``, ``invalid_audience`` or ``invalid_organization``.
     """
     claims = _json_object(payload)
     exp = _number(claims.get("exp"))
@@ -211,6 +220,9 @@ def check_claims(
     token_audiences = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
     if not any(isinstance(a, str) and a in audiences for a in token_audiences):
         raise TokenVerificationError("invalid_audience", "The token was not issued for this audience.")
+    organization = claims.get("organization_id")
+    if organizations is not None and not (isinstance(organization, str) and organization in organizations):
+        raise TokenVerificationError("invalid_organization", "The token was issued in another organization.")
     if not isinstance(claims.get("sub"), str):
         raise _malformed("The token has no subject (sub).")
     return cast("AccessTokenClaims", claims)
@@ -226,6 +238,20 @@ def check_audiences(audience: str | Sequence[str]) -> tuple[str, ...]:
     if not audiences or any(not isinstance(a, str) or not a for a in audiences):
         raise ValueError("audience is required: without it a token issued for another service would pass.")
     return audiences
+
+
+def check_organizations(organization_id: str | Sequence[str] | None) -> tuple[str, ...] | None:
+    """The organizations a verifier accepts tokens from, or ``None`` for any.
+
+    Raises:
+        ValueError: with an empty ID or an empty list.
+    """
+    if organization_id is None:
+        return None
+    organizations = (organization_id,) if isinstance(organization_id, str) else tuple(organization_id)
+    if not organizations or any(not isinstance(o, str) or not o for o in organizations):
+        raise ValueError("organization_id must be your organization's ID, or a non-empty list of them.")
+    return organizations
 
 
 def cache_ttl(cache_control: str | None) -> float:

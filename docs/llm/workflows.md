@@ -73,7 +73,7 @@ make a write retryable without an idempotency key, never retry a 401. Add a test
 
 **Security review required.** `webhooks.py`, `_jwt.py` or `_async/_token_verifier.py`. Cite the RFC or the
 server code; constant-time comparisons; negative tests (bad signature, wrong secret, stale timestamp,
-unknown kid, wrong issuer or audience).
+unknown kid, wrong issuer, audience or organization).
 
 ## Release
 

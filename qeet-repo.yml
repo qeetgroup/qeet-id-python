@@ -77,7 +77,7 @@ security:
     - src/qeet_id/_async/_transport.py        # credentials, redirects, retries
     - src/qeet_id/_async/_credentials.py      # API key, client-credentials token cache
     - src/qeet_id/webhooks.py                 # HMAC, timestamp, constant-time compare
-    - src/qeet_id/_jwt.py                     # ES256, issuer, audience, claims
+    - src/qeet_id/_jwt.py                     # ES256, issuer, audience, organization, claims
     - src/qeet_id/_async/_token_verifier.py   # JWKS cache and refresh
   never: [add a runtime dependency, log a credential, retry a non-idempotent write, retry a 401, hand-edit src/qeet_id/_sync]
 

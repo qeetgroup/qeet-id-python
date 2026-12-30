@@ -26,6 +26,8 @@ pytestmark = pytest.mark.anyio
 
 ISSUER = "https://api.id.qeet.in"
 AUDIENCE = "https://api.brightleaffoods.in"
+ORGANIZATION = "6f1c2a90-4b3e-4d7a-9e21-5c8b0f3d7a14"
+OTHER_ORGANIZATION = "3e8b1d70-9c2a-4f5e-b6d1-8a7c0e2f4b93"
 KEY_A = ec.generate_private_key(ec.SECP256R1())
 KEY_B = ec.generate_private_key(ec.SECP256R1())
 
@@ -50,7 +52,7 @@ def jwk(key: ec.EllipticCurvePrivateKey, kid: str, **extra: Any) -> dict[str, An
 
 def claims(**overrides: Any) -> dict[str, Any]:
     now = int(time.time())
-    base = {"iss": ISSUER, "sub": "u1", "aud": AUDIENCE, "exp": now + 600, "iat": now, "organization_id": "t1"}
+    base = {"iss": ISSUER, "sub": "u1", "aud": AUDIENCE, "exp": now + 600, "iat": now, "organization_id": ORGANIZATION}
     return {k: v for k, v in {**base, **overrides}.items() if v is not None}
 
 
@@ -203,6 +205,76 @@ async def test_any_of_several_audiences_will_do(kind: Kind, clock: Clock) -> Non
     await run(v.verify(token(claims(aud=["https://x.example", AUDIENCE]))))
 
 
+async def test_only_your_organizations_tokens_are_accepted(kind: Kind, clock: Clock) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")), organization_id=ORGANIZATION)
+    assert v.organization_ids == (ORGANIZATION,)
+    payload = claims()
+    assert await run(v.verify(token(payload))) == payload
+    with pytest.raises(TokenVerificationError) as caught:
+        await run(v.verify(token(claims(organization_id=OTHER_ORGANIZATION))))
+    assert (caught.value.code, caught.value.message) == (
+        "invalid_organization",
+        "The token was issued in another organization.",
+    )
+
+
+@pytest.mark.parametrize(
+    "organization",
+    [OTHER_ORGANIZATION, None, "", [ORGANIZATION], {"id": ORGANIZATION}, 7, ORGANIZATION.upper(), ORGANIZATION + " "],
+    ids=["another", "missing", "empty", "a list", "an object", "a number", "upper case", "padded"],
+)
+async def test_a_token_from_another_organization_is_refused(kind: Kind, clock: Clock, organization: object) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")), organization_id=ORGANIZATION)
+    assert await code_of(lambda: v.verify(token(claims(organization_id=organization)))) == "invalid_organization"
+
+
+async def test_another_organizations_service_token_is_refused(kind: Kind, clock: Clock) -> None:
+    # A service principal's token has the platform audience in every organization.
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")), audience="qeet-id", organization_id=ORGANIZATION)
+    ours = claims(aud="qeet-id", sub="sp_1", actor_type="service", scope="invoices:read")
+    assert await run(v.verify(token(ours))) == ours
+    theirs = {**ours, "sub": "sp_9", "organization_id": OTHER_ORGANIZATION}
+    assert await code_of(lambda: v.verify(token(theirs))) == "invalid_organization"
+
+
+async def test_any_of_several_organizations_will_do(kind: Kind, clock: Clock) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")), organization_id=(ORGANIZATION, OTHER_ORGANIZATION))
+    assert v.organization_ids == (ORGANIZATION, OTHER_ORGANIZATION)
+    for organization in (ORGANIZATION, OTHER_ORGANIZATION):
+        payload = claims(organization_id=organization)
+        assert await run(v.verify(token(payload))) == payload
+    third = claims(organization_id="b0d4e7c2-1f9a-4c3b-8e56-7a2d9f1c0e48")
+    assert await code_of(lambda: v.verify(token(third))) == "invalid_organization"
+
+
+async def test_without_organization_id_any_organization_passes(kind: Kind, clock: Clock) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")))
+    assert v.organization_ids is None
+    payload = claims(organization_id=OTHER_ORGANIZATION)
+    assert await run(v.verify(token(payload))) == payload
+
+
+async def test_the_organization_is_checked_after_the_signature_issuer_and_audience(kind: Kind, clock: Clock) -> None:
+    v = verifier(kind, JWKS(jwk(KEY_A, "k1")), organization_id=ORGANIZATION)
+    theirs = {"organization_id": OTHER_ORGANIZATION}
+    assert await code_of(lambda: v.verify(token(claims(**theirs), key=KEY_B))) == "invalid_signature"
+    assert await code_of(lambda: v.verify(token(claims(exp=int(time.time()) - 31, **theirs)))) == "token_expired"
+    assert await code_of(lambda: v.verify(token(claims(iss="https://evil.example", **theirs)))) == "invalid_issuer"
+    assert await code_of(lambda: v.verify(token(claims(aud="https://other.example", **theirs)))) == "invalid_audience"
+
+
+@pytest.mark.parametrize("organization_id", ["", [], (), [""], [ORGANIZATION, ""], [ORGANIZATION, 7], b"org"])
+def test_an_empty_organization_id_is_refused(organization_id: Any) -> None:
+    for cls in (TokenVerifier, AsyncTokenVerifier):
+        with pytest.raises(ValueError, match="organization_id"):
+            cls(issuer=ISSUER, audience=AUDIENCE, organization_id=organization_id)
+
+
+def test_an_organization_id_that_isnt_text_is_refused() -> None:
+    with pytest.raises(TypeError):
+        TokenVerifier(issuer=ISSUER, audience=AUDIENCE, organization_id=7)  # type: ignore[arg-type]
+
+
 async def test_keys_are_cached_then_refetched(kind: Kind, clock: Clock) -> None:
     jwks = JWKS(jwk(KEY_A, "k1"))
     v = verifier(kind, jwks)
@@ -335,11 +407,13 @@ def discovery_handler(document: Any, status: int = 200) -> Callable[[httpx2.Requ
     return handler
 
 
-async def discover(kind: Kind, transport: httpx2.MockTransport) -> TokenVerifier | AsyncTokenVerifier:
+async def discover(kind: Kind, transport: httpx2.MockTransport, **options: Any) -> TokenVerifier | AsyncTokenVerifier:
     if kind == "sync":
-        return TokenVerifier.from_discovery(audience=AUDIENCE, http_client=httpx2.Client(transport=transport))
+        return TokenVerifier.from_discovery(
+            audience=AUDIENCE, http_client=httpx2.Client(transport=transport), **options
+        )
     return await AsyncTokenVerifier.from_discovery(
-        audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport)
+        audience=AUDIENCE, http_client=httpx2.AsyncClient(transport=transport), **options
     )
 
 
@@ -349,6 +423,16 @@ async def test_from_discovery(kind: Kind, clock: Clock) -> None:
     assert (v.issuer, v.jwks_url, v.audiences) == (ISSUER, "https://api.id.qeet.in/keys/jwks.json", (AUDIENCE,))
     await run(v.verify(token()))
     assert repr(v) == f"{type(v).__name__}(issuer={ISSUER!r}, audiences=({AUDIENCE!r},))"
+
+
+async def test_from_discovery_checks_the_organization(kind: Kind, clock: Clock) -> None:
+    handler = discovery_handler({"issuer": ISSUER, "jwks_uri": "https://api.id.qeet.in/keys/jwks.json"})
+    v = await discover(kind, httpx2.MockTransport(handler), organization_id=ORGANIZATION)
+    assert v.organization_ids == (ORGANIZATION,)
+    await run(v.verify(token()))
+    assert await code_of(lambda: v.verify(token(claims(organization_id=OTHER_ORGANIZATION)))) == "invalid_organization"
+    with pytest.raises(ValueError, match="organization_id"):
+        await discover(kind, httpx2.MockTransport(handler), organization_id=[])
 
 
 @pytest.mark.parametrize(
@@ -452,18 +536,21 @@ class Issuer:
         return httpx2.Response(404, json={"error": {"code": "not_found", "message": "Not found."}})
 
 
-async def pq_verifier(kind: Kind, issuer: Issuer, *, via: str = "discovery") -> TokenVerifier | AsyncTokenVerifier:
+async def pq_verifier(
+    kind: Kind, issuer: Issuer, *, via: str = "discovery", **options: Any
+) -> TokenVerifier | AsyncTokenVerifier:
     """A post_quantum verifier over ``issuer``, built from discovery or configured directly."""
     transport = httpx2.MockTransport(issuer.handler)
+    options |= {"audience": AUDIENCE, "post_quantum": True}
     if kind == "sync":
         client = httpx2.Client(transport=transport)
         if via == "discovery":
-            return TokenVerifier.from_discovery(audience=AUDIENCE, http_client=client, post_quantum=True)
-        return TokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=client, post_quantum=True)
+            return TokenVerifier.from_discovery(http_client=client, **options)
+        return TokenVerifier(issuer=ISSUER, http_client=client, **options)
     async_client = httpx2.AsyncClient(transport=transport)
     if via == "discovery":
-        return await AsyncTokenVerifier.from_discovery(audience=AUDIENCE, http_client=async_client, post_quantum=True)
-    return AsyncTokenVerifier(issuer=ISSUER, audience=AUDIENCE, http_client=async_client, post_quantum=True)
+        return await AsyncTokenVerifier.from_discovery(http_client=async_client, **options)
+    return AsyncTokenVerifier(issuer=ISSUER, http_client=async_client, **options)
 
 
 @pytest.mark.parametrize("via", ["discovery", "constructor"])
@@ -476,6 +563,21 @@ async def test_an_ml_dsa_token_verifies(kind: Kind, clock: Clock, alg: str, via:
     assert v.jwks_url == "https://api.id.qeet.in" + PQ_SET
     assert issuer.fetches[PQ_SET] == 1
     assert issuer.fetches[EC_SET] == 0
+
+
+@pytest.mark.parametrize("via", ["discovery", "constructor"])
+@pytest.mark.parametrize("alg", ["ML-DSA-65", "ML-DSA-87"])
+async def test_an_ml_dsa_token_from_another_organization_is_refused(
+    kind: Kind, clock: Clock, alg: str, via: str
+) -> None:
+    issuer = Issuer(jwk(KEY_A, "k1"), akp(alg, "pq"))
+    v = await pq_verifier(kind, issuer, via=via, organization_id=ORGANIZATION)
+    assert v.organization_ids == (ORGANIZATION,)
+    assert await verifies(v, pq_token(alg))
+    for organization in (OTHER_ORGANIZATION, None, ""):
+        theirs = pq_token(alg, claims(organization_id=organization))
+        assert await code_of(functools.partial(v.verify, theirs)) == "invalid_organization"
+    assert await code_of(lambda: v.verify(token(claims(organization_id=OTHER_ORGANIZATION)))) == "invalid_organization"
 
 
 @pytest.mark.parametrize("via", ["discovery", "constructor"])

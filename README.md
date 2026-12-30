@@ -28,7 +28,7 @@
 | 📄 **Pagination** | `for` (or `async for`) walks every item across pages; whole lists come as `ListResult` with `truncated` |
 | 🔐 **Two credentials** | An API key, or a service principal's client ID and secret, exchanged for a cached, renewed token |
 | 🪝 **Webhooks** | Timestamped HMAC-SHA256 verification in constant time, two secrets during a rotation, a five-minute replay window, typed events |
-| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, a JWKS cache that rides out outages; ML-DSA-65/87 (post-quantum) with `post_quantum=True` |
+| 🔑 **Access tokens** | Local ES256 verification against the issuer's keys, with a required issuer and audience, an organization check, a JWKS cache that rides out outages; ML-DSA-65/87 (post-quantum) with `post_quantum=True` |
 | 🤝 **OAuth** | Client credentials (with `expires_in`), code exchange, refresh, token exchange, device and CIBA polling, introspection, revocation, a token guard |
 | 🪶 **Lean** | Three runtime dependencies: `httpx2`, `anyio` and `cryptography`. No pydantic, no JWT library |
 
@@ -422,7 +422,10 @@ To accept Qeet ID access tokens in your own API, verify them locally against the
 ```python
 from qeet_id import TokenVerificationError, TokenVerifier
 
-verifier = TokenVerifier.from_discovery(audience="https://api.brightleaffoods.in")  # once, at start-up
+verifier = TokenVerifier.from_discovery(  # once, at start-up
+    audience="https://api.brightleaffoods.in",
+    organization_id=os.environ["QEET_ID_ORGANIZATION_ID"],  # your organization's ID
+)
 
 try:
     claims = verifier.verify(bearer_token)
@@ -431,13 +434,27 @@ except TokenVerificationError as error:
 claims["sub"], claims.get("organization_id"), claims.get("scope")
 ```
 
+**Pass `organization_id`.** Every Qeet ID organization's tokens come from the same issuer, and a token requested
+without a resource, such as a service principal's, has the same audience (`qeet-id`) in every organization. Issuer
+and audience alone let another organization's token in, with the scopes its own owner gave it. With
+`organization_id`, a token whose `organization_id` is not yours is refused with `invalid_organization`. An API that
+serves several organizations passes a list of their IDs. [examples/protect_an_api.py](examples/protect_an_api.py)
+requires it.
+
+The audience is your API's own: register its URL as a resource (`client.applications.resources.create`), and have
+your applications ask for tokens for it, with `resource` on the authorization request or on
+`authorization_code_grant`, `refresh_token_grant` or `token_exchange_grant`. A token for one resource is refused by
+every other API, Qeet ID's own included. Client credentials take no resource, so an API that accepts service
+principals' tokens verifies the audience `qeet-id`, and `organization_id` is then what keeps other organizations out.
+
 `AsyncTokenVerifier` is the same with `await`. Or configure one directly with
-`TokenVerifier(issuer=..., audience=..., jwks_url=...)`; both `issuer` and `audience` are required.
+`TokenVerifier(issuer=..., audience=..., organization_id=..., jwks_url=...)`; both `issuer` and `audience` are
+required.
 
 | | |
 |:--|:--|
 | 🔏 **Algorithm** | ES256, and ML-DSA-65 or ML-DSA-87 with `post_quantum=True`, each key only in its own algorithm; `none`, HMAC and RSA tokens are refused, and so is a token without a `kid` |
-| ✅ **Claims** | `iss` and `aud` must match; `exp`, `nbf` and `iat` are checked with 30 s of leeway (`leeway=`) |
+| ✅ **Claims** | `iss` and `aud` must match, and with `organization_id=`, `organization_id` too; `exp`, `nbf` and `iat` are checked with 30 s of leeway (`leeway=`) |
 | 🗝️ **Keys** | cached for the key set's `Cache-Control` `max-age`, from 30 s to an hour (five minutes without one); a token naming an unknown `kid` refetches them at most every 30 s |
 | 🌩️ **Outages** | keys already fetched keep verifying while the issuer can't be reached, for up to an hour after they were fetched; it is retried every 30 s |
 
