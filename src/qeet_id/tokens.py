@@ -4,8 +4,14 @@
 
     from qeet_id.tokens import TokenVerifier
 
-    verifier = TokenVerifier.from_discovery(audience="https://api.brightleaffoods.in")
+    verifier = TokenVerifier.from_discovery(
+        audience="https://api.brightleaffoods.in",
+        organization_id=os.environ["QEET_ID_ORGANIZATION_ID"],  # your organization's ID
+    )
     claims = verifier.verify(bearer_token)  # raises TokenVerificationError
+
+Pass ``organization_id``: every organization's tokens share one issuer, so it
+is what keeps another organization's tokens out.
 
 ``AsyncTokenVerifier`` is the same for ``asyncio`` and trio. A token verified
 offline stays valid until it expires, even if its session was revoked

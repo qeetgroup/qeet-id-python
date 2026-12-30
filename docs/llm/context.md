@@ -34,7 +34,9 @@ api.id.qeet.in
 ```
 
 The async tree is written by hand; the sync tree is generated from it (ADR-0001). Standalone, needing no
-client: `qeet_id.webhooks` and `qeet_id.tokens`.
+client: `qeet_id.webhooks` and `qeet_id.tokens`. The token verifiers require the issuer and audience, and with
+`organization_id` refuse another organization's token (`invalid_organization`): every organization's tokens share
+the issuer, and tokens without a resource share the audience `qeet-id`.
 
 ## Transport
 

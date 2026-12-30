@@ -64,6 +64,7 @@ class AccessTokenClaims(TypedDict, total=False):
     jti: str
     user_id: str
     organization_id: str
+    """The organization the token was issued in; a verifier's ``organization_id`` checks it."""
     sid: str
     """The session the token belongs to."""
     scope: str

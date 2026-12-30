@@ -38,7 +38,7 @@ A PyPI package whose **public names** (`qeet_id.__all__`, `qeet_id.types`, `qeet
 | Boundary | Enforcement |
 | --- | --- |
 | Credential → wire | `_async/_transport.py`, `_async/_credentials.py` — https only; no redirects; never logged or in an error or repr |
-| Token → claims | `_jwt.py`, `_async/_token_verifier.py` — ES256 or ML-DSA-65/87 in its key's own algorithm, known kid, issuer and audience required |
+| Token → claims | `_jwt.py`, `_async/_token_verifier.py` — ES256 or ML-DSA-65/87 in its key's own algorithm, known kid, issuer and audience required, `organization_id` checked with `organization_id=` |
 | Webhook body → event | `webhooks.py` — HMAC over timestamp and body, constant-time, replay window |
 | Retry → side effects | `_retry.py`, `_async/_transport.py` — writes retried only with an idempotency key |
 | Identifier → path | `_request.py` `path()` — percent-encoded; empty and dot segments refused |
@@ -64,6 +64,6 @@ A PyPI package whose **public names** (`qeet_id.__all__`, `qeet_id.types`, `qeet
 3. **Never retry a write without an idempotency key**, a single-use grant, a directory sign-in, or a 401.
 4. **Never rename a wire field** (ADR-0004).
 5. **Never log or embed a credential**, including in a raised error or a repr.
-6. **Never skip signature, timestamp, issuer, audience or kid checks**, even in tests.
+6. **Never skip signature, timestamp, issuer, audience, organization or kid checks**, even in tests.
 7. **Never wrap a route an API key can't call.**
 8. **Never change another repository** from a task scoped to this one.

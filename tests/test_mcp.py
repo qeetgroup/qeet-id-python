@@ -54,6 +54,7 @@ def test_challenge_for_a_refusal() -> None:
     for error in (
         AuthenticationError("The token is not active.", status=401, code="invalid_token"),
         TokenVerificationError("token_expired", "expired"),
+        TokenVerificationError("invalid_organization", "another organization"),
     ):
         assert challenge_for(error, resource_metadata_url=METADATA) == (
             401,

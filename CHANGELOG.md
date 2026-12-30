@@ -57,6 +57,15 @@ All notable changes to the Qeet ID Python SDK are documented here. The format fo
 - The contract snapshot adds the four delegation operations from the server's delegation branch; the rest still follows
   `origin/develop` 3398fda6.
 
+### Security
+
+- **`organization_id` on `TokenVerifier` and `AsyncTokenVerifier` (and their `from_discovery`).** Every organization's
+  tokens share one issuer, and tokens requested without a resource (a service principal's always) share one audience,
+  so a verifier checking only the issuer and audience took another organization's token. With `organization_id` (an
+  ID, or a list), a token whose `organization_id` isn't exactly one of them, or has none, is refused with the new
+  `TokenVerificationError` code `invalid_organization`. An empty ID or list raises `ValueError`. The README, the
+  docstrings and `examples/protect_an_api.py`, which now requires `QEET_ID_ORGANIZATION_ID`, pass it.
+
 ## [0.2.0] — 2026-12-17
 
 Follows the API's rename of tenant to organization, and its single OAuth token endpoint. The API accepts

@@ -318,6 +318,7 @@ TokenVerificationErrorCode = Literal[
     "token_not_yet_valid",
     "invalid_issuer",
     "invalid_audience",
+    "invalid_organization",
     "jwks_unavailable",
 ]
 """Why an access token was refused."""

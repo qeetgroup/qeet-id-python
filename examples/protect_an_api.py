@@ -1,13 +1,20 @@
 """Accept Qeet ID access tokens in your own API: verify them locally, then check a scope.
 
-python examples/protect_an_api.py eyJhbGciOiJFUzI1NiIs…
+QEET_ID_ORGANIZATION_ID is your organization's ID: every organization's tokens share one issuer, so the
+verifier accepts only yours.
+
+QEET_ID_ORGANIZATION_ID=<your organization ID> python examples/protect_an_api.py eyJhbGciOiJFUzI1NiIs…
 """
 
+import os
 import sys
 
 from qeet_id import TokenVerificationError, TokenVerifier
 
-verifier = TokenVerifier.from_discovery(audience="https://api.brightleaffoods.in")
+verifier = TokenVerifier.from_discovery(
+    audience="https://api.brightleaffoods.in",
+    organization_id=os.environ["QEET_ID_ORGANIZATION_ID"],  # required: refuses other organizations' tokens
+)
 
 
 def authorize(bearer_token: str, scope: str) -> str:

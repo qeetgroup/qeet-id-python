@@ -47,7 +47,8 @@ rest. On the async client it returns an `AsyncPaginator`, which sends nothing un
 ## Webhooks and tokens
 
 `construct_webhook_event` and the token verifiers need no client, so webhook receivers and resource servers
-need no API key. Webhooks use `hmac` and `hashlib`; tokens use `cryptography` for ECDSA and ML-DSA (ADR-0006). The
+need no API key. Webhooks use `hmac` and `hashlib`; tokens use `cryptography` for ECDSA and ML-DSA (ADR-0006). Every
+organization's tokens share the issuer, so `organization_id` limits a verifier to the organizations it serves. The
 verifier caches the JWKS for its `Cache-Control` `max-age` (30 seconds to an hour; five minutes without one),
 refetches for an unknown `kid` at most every 30 seconds, and keeps verifying with the keys in hand while the issuer
 can't be reached, for up to an hour after they were fetched. With `post_quantum`, each refresh reads the discovery
